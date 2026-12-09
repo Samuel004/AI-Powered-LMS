@@ -1,14 +1,18 @@
+import crypto from "crypto";
 import Certificate from "../models/Certificate.model.js";
 import Enrollment from "../models/Enrollment.model.js";
 import Course from "../models/Course.model.js";
+import { isValidObjectId, parsePagination } from "../lib/validators.js";
 
 // Generate certificate when course is completed
 export const generateCertificate = async (req, res) => {
   try {
     const { courseId } = req.params;
+    if (!isValidObjectId(courseId)) {
+      return res.status(400).json({ message: "Invalid course ID" });
+    }
     const studentId = req.user.userId;
 
-    // Check enrollment and progress
     const enrollment = await Enrollment.findOne({ student: studentId, course: courseId });
     if (!enrollment) {
       return res.status(404).json({ message: "Enrollment not found" });
@@ -18,21 +22,27 @@ export const generateCertificate = async (req, res) => {
       return res.status(400).json({ message: "Course not completed. Progress: " + enrollment.progress + "%" });
     }
 
-    // Check if certificate already exists
     const existing = await Certificate.findOne({ student: studentId, course: courseId });
-    if (existing && existing.status === "issued") {
-      return res.status(200).json({ message: "Certificate already issued", certificate: existing });
+    if (existing) {
+      if (existing.status === "revoked") {
+        return res.status(403).json({ message: "Certificate for this course has been revoked" });
+      }
+      if (existing.status === "issued") {
+        return res.status(200).json({ message: "Certificate already issued", certificate: existing });
+      }
     }
 
     const course = await Course.findById(courseId).populate("instructor", "name email");
+    if (!course) {
+      return res.status(404).json({ message: "Course not found" });
+    }
 
-    // Generate unique certificate number
-    const certificateNumber = `CERT-${Date.now()}-${Math.random().toString(36).substr(2, 9).toUpperCase()}`;
+    const certificateNumber = `CERT-${Date.now()}-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
 
     const certificate = new Certificate({
       student: studentId,
       course: courseId,
-      instructor: course.instructor._id,
+      instructor: course.instructor?._id || null,
       certificateNumber,
       completionDate: new Date(),
       status: "issued",
@@ -47,6 +57,10 @@ export const generateCertificate = async (req, res) => {
       certificateNumber
     });
   } catch (error) {
+    if (error?.code === 11000) {
+      const existing = await Certificate.findOne({ student: req.user.userId, course: req.params.courseId });
+      return res.status(200).json({ message: "Certificate already issued", certificate: existing });
+    }
     return res.status(500).json({ message: "Error generating certificate", error: error.message });
   }
 };
@@ -55,24 +69,22 @@ export const generateCertificate = async (req, res) => {
 export const getUserCertificates = async (req, res) => {
   try {
     const studentId = req.user.userId;
-    const { page = 1, limit = 10 } = req.query;
-
-    const skip = (page - 1) * limit;
+    const { page, limit, skip } = parsePagination(req.query, 10, 100);
 
     const certificates = await Certificate.find({ student: studentId, status: "issued" })
       .populate("course", "title")
       .populate("instructor", "name")
       .sort({ issuedDate: -1 })
       .skip(skip)
-      .limit(parseInt(limit));
+      .limit(limit);
 
     const total = await Certificate.countDocuments({ student: studentId, status: "issued" });
 
     return res.status(200).json({
       certificates,
       pagination: {
-        page: parseInt(page),
-        limit: parseInt(limit),
+        page,
+        limit,
         total,
         pages: Math.ceil(total / limit)
       }
@@ -86,6 +98,9 @@ export const getUserCertificates = async (req, res) => {
 export const getCertificateDetails = async (req, res) => {
   try {
     const { certificateId } = req.params;
+    if (!isValidObjectId(certificateId)) {
+      return res.status(400).json({ message: "Invalid certificate ID" });
+    }
     const userId = req.user.userId;
 
     const certificate = await Certificate.findById(certificateId)
@@ -97,11 +112,9 @@ export const getCertificateDetails = async (req, res) => {
       return res.status(404).json({ message: "Certificate not found" });
     }
 
-    // Verify ownership or instructor
-    if (
-      certificate.student._id.toString() !== userId.toString() &&
-      certificate.instructor._id.toString() !== userId.toString()
-    ) {
+    const isOwner = certificate.student?._id?.toString() === userId.toString();
+    const isInstructorOwner = certificate.instructor?._id?.toString() === userId.toString();
+    if (!isOwner && !isInstructorOwner && req.user.role !== "admin") {
       return res.status(403).json({ message: "Access denied" });
     }
 
@@ -117,7 +130,7 @@ export const verifyCertificate = async (req, res) => {
     const { certificateNumber } = req.params;
 
     const certificate = await Certificate.findOne({ certificateNumber })
-      .populate("student", "name email")
+      .populate("student", "name")
       .populate("course", "title")
       .populate("instructor", "name");
 

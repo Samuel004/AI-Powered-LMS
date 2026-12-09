@@ -24,13 +24,11 @@ cloudinary.v2.config({
 
 const router = express.Router();
 
-// Storage for different file types
 const videoStorage = new CloudinaryStorage({
   cloudinary: cloudinary.v2,
   params: {
     folder: "lms/videos",
-    resource_type: "video",
-    max_file_size: 100000000 // 100MB
+    resource_type: "video"
   }
 });
 
@@ -38,7 +36,7 @@ const resourceStorage = new CloudinaryStorage({
   cloudinary: cloudinary.v2,
   params: {
     folder: "lms/resources",
-    max_file_size: 50000000 // 50MB
+    resource_type: "auto"
   }
 });
 
@@ -46,7 +44,7 @@ const imageStorage = new CloudinaryStorage({
   cloudinary: cloudinary.v2,
   params: {
     folder: "lms/images",
-    max_file_size: 10000000 // 10MB
+    resource_type: "image"
   }
 });
 
@@ -54,15 +52,36 @@ const fileStorage = new CloudinaryStorage({
   cloudinary: cloudinary.v2,
   params: {
     folder: "lms/files",
-    max_file_size: 50000000 // 50MB
+    resource_type: "auto"
   }
 });
 
-// Multer instances
-const uploadVideo = multer({ storage: videoStorage });
-const uploadResource = multer({ storage: resourceStorage });
-const uploadImage = multer({ storage: imageStorage });
-const uploadFile = multer({ storage: fileStorage });
+const makeFilter = (allowedPrefixes) => (req, file, cb) => {
+  if (allowedPrefixes.some((prefix) => file.mimetype.startsWith(prefix) || file.mimetype === prefix)) {
+    return cb(null, true);
+  }
+  return cb(new Error(`Unsupported file type: ${file.mimetype}`), false);
+};
+
+const uploadVideo = multer({
+  storage: videoStorage,
+  limits: { fileSize: 100 * 1024 * 1024 },
+  fileFilter: makeFilter(["video/"])
+});
+const uploadResource = multer({
+  storage: resourceStorage,
+  limits: { fileSize: 50 * 1024 * 1024 },
+  fileFilter: makeFilter(["application/pdf", "application/msword", "application/vnd.", "text/", "image/"])
+});
+const uploadImage = multer({
+  storage: imageStorage,
+  limits: { fileSize: 10 * 1024 * 1024 },
+  fileFilter: makeFilter(["image/"])
+});
+const uploadFile = multer({
+  storage: fileStorage,
+  limits: { fileSize: 50 * 1024 * 1024 }
+});
 
 // Upload lesson video
 router.post(
@@ -108,10 +127,11 @@ router.post(
   uploadSubmissionFile
 );
 
-// Delete file
+// Delete file (instructor/admin)
 router.delete(
   "/:publicId",
   protectRoute,
+  isInstructor,
   deleteFile
 );
 

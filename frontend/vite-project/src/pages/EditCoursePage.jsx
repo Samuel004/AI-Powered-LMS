@@ -1,9 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Card, CardContent, CardHeader, CardTitle } from '../components/Card';
+import { Card, CardContent } from '../components/Card';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import { Label } from '../components/Label';
@@ -39,13 +39,14 @@ export const EditCoursePage = () => {
     const fetchCourse = async () => {
       try {
         const res = await api.get(`/api/courses/${courseId}`);
-        setCourse(res.data.course);
-        setValue('title', res.data.course.title);
-        setValue('description', res.data.course.description);
-        setValue('category', res.data.course.category);
-        setValue('price', res.data.course.price.toString());
+        const courseData = res.data.course || res.data;
+        setCourse(courseData);
+        setValue('title', courseData.title || '');
+        setValue('description', courseData.description || '');
+        setValue('category', courseData.category || '');
+        setValue('price', (courseData.price ?? 0).toString());
       } catch (err) {
-        setError('Failed to load course');
+        setError(err.response?.data?.message || 'Failed to load course');
       } finally {
         setFetchLoading(false);
       }

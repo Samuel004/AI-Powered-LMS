@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Card, CardContent, CardHeader, CardTitle } from '../components/Card';
+import { Card, CardContent } from '../components/Card';
 import { Button } from '../components/Button';
 import { Badge } from '../components/Badge';
 import { Progress } from '../components/Progress';
@@ -18,12 +18,12 @@ export const EnrolledStudentsPage = () => {
     const fetchData = async () => {
       try {
         const courseRes = await api.get(`/api/courses/${courseId}`);
-        setCourse(courseRes.data.course);
+        setCourse(courseRes.data.course || courseRes.data);
 
-        const enrollmentsRes = await api.get(`/api/instructor/course/${courseId}/students`);
+        const enrollmentsRes = await api.get(`/api/courses/${courseId}/students`);
         setEnrollments(enrollmentsRes.data.enrollments || []);
       } catch (err) {
-        setError('Failed to load enrolled students');
+        setError(err.response?.data?.message || 'Failed to load enrolled students');
       } finally {
         setLoading(false);
       }

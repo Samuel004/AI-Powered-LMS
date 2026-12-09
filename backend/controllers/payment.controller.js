@@ -2,25 +2,57 @@ import Stripe from "stripe";
 import Payment from "../models/Payment.model.js";
 import Course from "../models/Course.model.js";
 import Enrollment from "../models/Enrollment.model.js";
+import User from "../models/User.model.js";
 import dotenv from "dotenv";
+import { isValidObjectId, parsePagination } from "../lib/validators.js";
 
 dotenv.config();
 
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
+const stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY) : null;
+
+async function ensureEnrollmentForUser(userId, courseId) {
+  const existing = await Enrollment.findOne({ student: userId, course: courseId });
+  if (existing) return existing;
+  try {
+    return await Enrollment.create({
+      student: userId,
+      course: courseId,
+      progress: 0,
+      completedLessons: 0,
+      completedLessonIds: [],
+      enrolledAt: new Date()
+    });
+  } catch (err) {
+    if (err?.code === 11000) {
+      return Enrollment.findOne({ student: userId, course: courseId });
+    }
+    throw err;
+  }
+}
 
 // Create a payment intent for course enrollment
 export const createPaymentIntent = async (req, res) => {
   try {
     const { courseId } = req.params;
+    if (!isValidObjectId(courseId)) {
+      return res.status(400).json({ message: "Invalid course ID" });
+    }
     const userId = req.user.userId;
 
-    // Get course
-    const course = await Course.findById(courseId);
+    const [course, user] = await Promise.all([
+      Course.findById(courseId),
+      User.findById(userId).select("role")
+    ]);
     if (!course) {
       return res.status(404).json({ message: "Course not found" });
     }
+    if (course.isSuspended) {
+      return res.status(403).json({ message: "Course is currently suspended" });
+    }
+    if (!user || user.role !== "student") {
+      return res.status(403).json({ message: "Only students can enroll in courses" });
+    }
 
-    // Check if already enrolled
     const existing = await Enrollment.findOne({ student: userId, course: courseId });
     if (existing) {
       return res.status(400).json({ message: "Already enrolled in this course" });
@@ -28,15 +60,7 @@ export const createPaymentIntent = async (req, res) => {
 
     // Free course - auto enroll
     if (course.price === 0 || !course.price) {
-      const enrollment = new Enrollment({
-        student: userId,
-        course: courseId,
-        progress: 0,
-        completedLessons: [],
-        enrolledAt: new Date()
-      });
-      await enrollment.save();
-
+      const enrollment = await ensureEnrollmentForUser(userId, courseId);
       return res.status(201).json({
         message: "Enrolled successfully (free course)",
         type: "free",
@@ -44,7 +68,10 @@ export const createPaymentIntent = async (req, res) => {
       });
     }
 
-    // Paid course - create payment intent
+    if (!stripe) {
+      return res.status(503).json({ message: "Payment service is not configured" });
+    }
+
     const amountInCents = Math.round(Number(course.price) * 100);
     if (!Number.isInteger(amountInCents) || amountInCents < 50) {
       return res.status(400).json({ message: "Invalid course price" });
@@ -60,8 +87,7 @@ export const createPaymentIntent = async (req, res) => {
       }
     });
 
-    // Store payment record
-    const payment = new Payment({
+    await Payment.create({
       user: userId,
       course: courseId,
       amount: amountInCents,
@@ -69,7 +95,6 @@ export const createPaymentIntent = async (req, res) => {
       stripePaymentIntentId: paymentIntent.id,
       status: "pending"
     });
-    await payment.save();
 
     return res.status(200).json({
       message: "Payment intent created",
@@ -90,35 +115,57 @@ export const createPaymentIntent = async (req, res) => {
 export const confirmPayment = async (req, res) => {
   try {
     const { courseId } = req.params;
-    const { paymentIntentId } = req.body;
+    const { paymentIntentId } = req.body || {};
     const userId = req.user.userId;
 
-    // Verify payment with Stripe
-    const paymentIntent = await stripe.paymentIntents.retrieve(paymentIntentId);
+    if (!isValidObjectId(courseId)) {
+      return res.status(400).json({ message: "Invalid course ID" });
+    }
+    if (typeof paymentIntentId !== "string" || !paymentIntentId.trim()) {
+      return res.status(400).json({ message: "paymentIntentId is required" });
+    }
+    if (!stripe) {
+      return res.status(503).json({ message: "Payment service is not configured" });
+    }
 
+    const paymentIntent = await stripe.paymentIntents.retrieve(paymentIntentId.trim());
     if (paymentIntent.status !== "succeeded") {
       return res.status(400).json({ message: "Payment not successful" });
     }
 
-    // Get course
+    if (
+      paymentIntent.metadata?.userId !== userId.toString() ||
+      paymentIntent.metadata?.courseId !== courseId.toString()
+    ) {
+      return res.status(403).json({ message: "Payment does not match user or course" });
+    }
+
     const course = await Course.findById(courseId);
     if (!course) {
       return res.status(404).json({ message: "Course not found" });
     }
 
-    // Create enrollment
-    const enrollment = new Enrollment({
-      student: userId,
-      course: courseId,
-      progress: 0,
-      completedLessons: [],
-      enrolledAt: new Date()
-    });
-    await enrollment.save();
+    const expectedCents = Math.round(Number(course.price) * 100);
+    if (paymentIntent.amount_received < expectedCents && paymentIntent.amount < expectedCents) {
+      return res.status(400).json({ message: "Payment amount does not match course price" });
+    }
 
-    // Update payment record
+    const existingPayment = await Payment.findOne({ stripePaymentIntentId: paymentIntent.id });
+    if (existingPayment && existingPayment.status === "completed" && existingPayment.enrollment) {
+      const existingEnrollment = await Enrollment.findById(existingPayment.enrollment);
+      if (existingEnrollment) {
+        return res.status(200).json({
+          message: "Payment already confirmed",
+          enrollment: existingEnrollment,
+          enrollmentId: existingEnrollment._id
+        });
+      }
+    }
+
+    const enrollment = await ensureEnrollmentForUser(userId, courseId);
+
     await Payment.updateOne(
-      { stripePaymentIntentId: paymentIntentId },
+      { stripePaymentIntentId: paymentIntent.id },
       {
         status: "completed",
         enrollment: enrollment._id,
@@ -140,23 +187,21 @@ export const confirmPayment = async (req, res) => {
 export const getPaymentHistory = async (req, res) => {
   try {
     const userId = req.user.userId;
-    const { page = 1, limit = 10 } = req.query;
-
-    const skip = (page - 1) * limit;
+    const { page, limit, skip } = parsePagination(req.query, 10, 100);
 
     const payments = await Payment.find({ user: userId })
       .populate("course", "title price")
       .sort({ createdAt: -1 })
       .skip(skip)
-      .limit(parseInt(limit));
+      .limit(limit);
 
     const total = await Payment.countDocuments({ user: userId });
 
     return res.status(200).json({
       payments,
       pagination: {
-        page: parseInt(page),
-        limit: parseInt(limit),
+        page,
+        limit,
         total,
         pages: Math.ceil(total / limit)
       }
@@ -170,16 +215,17 @@ export const getPaymentHistory = async (req, res) => {
 export const getPaymentDetails = async (req, res) => {
   try {
     const { paymentId } = req.params;
+    if (!isValidObjectId(paymentId)) {
+      return res.status(400).json({ message: "Invalid payment ID" });
+    }
     const userId = req.user.userId;
 
     const payment = await Payment.findById(paymentId).populate("course", "title");
-
     if (!payment) {
       return res.status(404).json({ message: "Payment not found" });
     }
 
-    // Verify ownership
-    if (payment.user.toString() !== userId.toString()) {
+    if (payment.user.toString() !== userId.toString() && req.user.role !== "admin") {
       return res.status(403).json({ message: "Not authorized" });
     }
 
@@ -192,21 +238,19 @@ export const getPaymentDetails = async (req, res) => {
 // Admin: Get all payments
 export const getAllPayments = async (req, res) => {
   try {
-    const { status, page = 1, limit = 20 } = req.query;
-
-    const skip = (page - 1) * limit;
+    const { status } = req.query;
+    const { page, limit, skip } = parsePagination(req.query, 20, 100);
     const filter = status ? { status } : {};
 
     const payments = await Payment.find(filter)
-      .populate("user", "username email")
+      .populate("user", "name email")
       .populate("course", "title price")
       .sort({ createdAt: -1 })
       .skip(skip)
-      .limit(parseInt(limit));
+      .limit(limit);
 
     const total = await Payment.countDocuments(filter);
 
-    // Calculate stats
     const stats = await Payment.aggregate([
       {
         $group: {
@@ -221,8 +265,8 @@ export const getAllPayments = async (req, res) => {
       payments,
       stats,
       pagination: {
-        page: parseInt(page),
-        limit: parseInt(limit),
+        page,
+        limit,
         total,
         pages: Math.ceil(total / limit)
       }
@@ -235,12 +279,13 @@ export const getAllPayments = async (req, res) => {
 // Admin: Get revenue analytics
 export const getRevenueAnalytics = async (req, res) => {
   try {
-    const { period = "month" } = req.query; // day, week, month, year
+    const { period = "month" } = req.query;
 
-    let dateFilter = new Date();
-    if (period === "week") dateFilter.setDate(dateFilter.getDate() - 7);
-    else if (period === "month") dateFilter.setMonth(dateFilter.getMonth() - 1);
+    const dateFilter = new Date();
+    if (period === "day") dateFilter.setDate(dateFilter.getDate() - 1);
+    else if (period === "week") dateFilter.setDate(dateFilter.getDate() - 7);
     else if (period === "year") dateFilter.setFullYear(dateFilter.getFullYear() - 1);
+    else dateFilter.setMonth(dateFilter.getMonth() - 1);
 
     const revenue = await Payment.aggregate([
       {
@@ -259,7 +304,6 @@ export const getRevenueAnalytics = async (req, res) => {
       }
     ]);
 
-    // Top courses by revenue
     const topCourses = await Payment.aggregate([
       {
         $match: {
@@ -282,12 +326,8 @@ export const getRevenueAnalytics = async (req, res) => {
           as: "courseInfo"
         }
       },
-      {
-        $sort: { revenue: -1 }
-      },
-      {
-        $limit: 10
-      }
+      { $sort: { revenue: -1 } },
+      { $limit: 10 }
     ]);
 
     return res.status(200).json({
@@ -304,22 +344,31 @@ export const getRevenueAnalytics = async (req, res) => {
 export const createCheckoutSession = async (req, res) => {
   try {
     const { courseId } = req.params;
+    if (!isValidObjectId(courseId)) {
+      return res.status(400).json({ message: "Invalid course ID" });
+    }
     const userId = req.user.userId;
-    const course = await Course.findById(courseId);
+
+    const [course, user] = await Promise.all([
+      Course.findById(courseId),
+      User.findById(userId).select("role")
+    ]);
     if (!course) return res.status(404).json({ message: "Course not found" });
+    if (course.isSuspended) return res.status(403).json({ message: "Course is currently suspended" });
+    if (!user || user.role !== "student") {
+      return res.status(403).json({ message: "Only students can enroll in courses" });
+    }
 
     const existing = await Enrollment.findOne({ student: userId, course: courseId });
     if (existing) return res.status(400).json({ message: "Already enrolled in this course" });
 
     if (course.price === 0 || !course.price) {
-      const enrollment = await Enrollment.create({
-        student: userId,
-        course: courseId,
-        progress: 0,
-        completedLessons: 0,
-        enrolledAt: new Date()
-      });
+      const enrollment = await ensureEnrollmentForUser(userId, courseId);
       return res.status(201).json({ type: "free", enrollment });
+    }
+
+    if (!stripe) {
+      return res.status(503).json({ message: "Payment service is not configured" });
     }
 
     const amountInCents = Math.round(Number(course.price) * 100);
@@ -358,15 +407,47 @@ export const createCheckoutSession = async (req, res) => {
   }
 };
 
-// Webhook handler for Stripe events (required for async payment processing)
+// Verify a hosted Stripe Checkout session on return URL (fallback when webhook is delayed/absent)
+export const verifyCheckoutSession = async (req, res) => {
+  try {
+    const { sessionId } = req.params;
+    const userId = req.user.userId;
+    if (!stripe) {
+      return res.status(503).json({ message: "Payment service is not configured" });
+    }
+    const session = await stripe.checkout.sessions.retrieve(sessionId);
+    if (!session || session.payment_status !== "paid") {
+      return res.status(400).json({ message: "Checkout session is not paid" });
+    }
+    if (session.metadata?.userId !== userId.toString()) {
+      return res.status(403).json({ message: "Not authorized for this checkout session" });
+    }
+
+    const courseId = session.metadata?.courseId;
+    const enrollment = await ensureEnrollmentForUser(userId, courseId);
+    await Payment.updateOne(
+      { paymentId: session.id },
+      { status: "completed", enrollment: enrollment._id, completedAt: new Date() }
+    );
+
+    return res.status(200).json({ message: "Checkout verified", enrollment });
+  } catch (error) {
+    return res.status(500).json({ message: "Error verifying checkout session", error: error.message });
+  }
+};
+
+// Webhook handler for Stripe events
 export const handleStripeWebhook = async (req, res) => {
   const sig = req.headers["stripe-signature"];
+  if (!stripe || !process.env.STRIPE_WEBHOOK_SECRET) {
+    return res.status(503).json({ message: "Stripe webhook is not configured" });
+  }
   let event;
 
   try {
     const rawBody = req.rawBody || req.body;
     if (!Buffer.isBuffer(rawBody)) {
-      return res.status(400).json({ message: 'Webhook Error: raw request body was not preserved' });
+      return res.status(400).json({ message: "Webhook Error: raw request body was not preserved" });
     }
 
     event = stripe.webhooks.constructEvent(
@@ -382,56 +463,54 @@ export const handleStripeWebhook = async (req, res) => {
     switch (event.type) {
       case "checkout.session.completed": {
         const session = event.data.object;
+        if (session.payment_status !== "paid") break;
         const courseId = session.metadata?.courseId;
         const userId = session.metadata?.userId;
 
         if (courseId && userId) {
-          const existing = await Enrollment.findOne({ student: userId, course: courseId });
-          if (!existing) {
-            const enrollment = await Enrollment.create({
-              student: userId,
-              course: courseId,
-              progress: 0,
-              completedLessons: 0,
-              enrolledAt: new Date()
-            });
-            await Payment.updateOne(
-              { paymentId: session.id },
-              { status: "completed", enrollment: enrollment._id, completedAt: new Date() }
-            );
-          } else {
-            await Payment.updateOne(
-              { paymentId: session.id },
-              { status: "completed", enrollment: existing._id, completedAt: new Date() }
-            );
-          }
+          const enrollment = await ensureEnrollmentForUser(userId, courseId);
+          await Payment.updateOne(
+            { paymentId: session.id },
+            { status: "completed", enrollment: enrollment._id, completedAt: new Date() }
+          );
         }
         break;
       }
 
-      case "payment_intent.succeeded":
+      case "payment_intent.succeeded": {
         const paymentIntent = event.data.object;
-        // Handle successful payment
+        const courseId = paymentIntent.metadata?.courseId;
+        const userId = paymentIntent.metadata?.userId;
+        let enrollmentId;
+        if (courseId && userId) {
+          const enrollment = await ensureEnrollmentForUser(userId, courseId);
+          enrollmentId = enrollment._id;
+        }
         await Payment.updateOne(
           { stripePaymentIntentId: paymentIntent.id },
-          { status: "completed" }
+          {
+            status: "completed",
+            ...(enrollmentId ? { enrollment: enrollmentId } : {}),
+            completedAt: new Date()
+          }
         );
         break;
+      }
 
-      case "payment_intent.payment_failed":
+      case "payment_intent.payment_failed": {
         const failedPayment = event.data.object;
-        // Handle failed payment
         await Payment.updateOne(
           { stripePaymentIntentId: failedPayment.id },
           { status: "failed" }
         );
         break;
+      }
 
       default:
         console.log(`Unhandled event type ${event.type}`);
     }
 
-    res.status(200).json({ message: "Event processed" });
+    return res.status(200).json({ message: "Event processed" });
   } catch (error) {
     return res.status(500).json({ message: "Webhook processing error", error: error.message });
   }

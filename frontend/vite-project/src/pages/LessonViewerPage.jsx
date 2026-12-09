@@ -1,12 +1,18 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { getLessonById, getLessonsByCourse, markLessonComplete } from '../api/endpoints';
+import { getLessonById, getLessonsByCourse, markLessonComplete, checkProgress } from '../api/endpoints';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/Card';
 import { Badge } from '../components/Badge';
 import { Button } from '../components/Button';
 import { Progress } from '../components/Progress';
 import { AINotesPanel } from '../components/AINotesPanel';
-import { ChevronLeft, ChevronRight, CheckCircle, Sparkles } from 'lucide-react';
+import { ChevronLeft, ChevronRight, CheckCircle, Sparkles, Brain, MessageCircle, Zap } from 'lucide-react';
+
+function getEmbedUrl(url = '') {
+  const ytMatch = url.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+  if (ytMatch) return `https://www.youtube.com/embed/${ytMatch[1]}`;
+  return null;
+}
 
 export const LessonViewerPage = () => {
   const { courseId, lessonId } = useParams();
@@ -15,34 +21,62 @@ export const LessonViewerPage = () => {
   const [lessons, setLessons] = useState([]);
   const [loading, setLoading] = useState(true);
   const [completed, setCompleted] = useState(false);
+  const [courseProgress, setCourseProgress] = useState(0);
   const [marking, setMarking] = useState(false);
   const [activeTab, setActiveTab] = useState('content');
+  const [error, setError] = useState('');
 
   useEffect(() => {
+    let cancelled = false;
     const fetchData = async () => {
       try {
-        const lessonRes = await getLessonById(lessonId);
+        setLoading(true);
+        setError('');
+        const [lessonRes, lessonsRes] = await Promise.all([
+          getLessonById(lessonId),
+          getLessonsByCourse(courseId),
+        ]);
+        if (cancelled) return;
         setLesson(lessonRes.data.lesson || lessonRes.data);
-
-        const lessonsRes = await getLessonsByCourse(courseId);
         setLessons(Array.isArray(lessonsRes.data) ? lessonsRes.data : (lessonsRes.data.lessons || []));
-      } catch (error) {
-        console.error('Failed to fetch lesson:', error);
+
+        try {
+          const progRes = await checkProgress(courseId);
+          if (!cancelled) {
+            const ids = progRes.data.completedLessonIds || [];
+            setCompleted(ids.includes(lessonId));
+            setCourseProgress(progRes.data.progress || 0);
+          }
+        } catch {
+          if (!cancelled) setCompleted(false);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          console.error('Failed to fetch lesson:', err);
+          setError(err.response?.data?.message || 'Failed to load lesson');
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
     fetchData();
+    return () => {
+      cancelled = true;
+    };
   }, [lessonId, courseId]);
 
   const handleMarkComplete = async () => {
     try {
       setMarking(true);
-      await markLessonComplete(courseId, lessonId);
+      const res = await markLessonComplete(courseId, lessonId);
       setCompleted(true);
-    } catch (error) {
-      console.error('Failed to mark lesson complete:', error);
+      if (res.data?.enrollment?.progress !== undefined) {
+        setCourseProgress(res.data.enrollment.progress);
+      }
+    } catch (err) {
+      console.error('Failed to mark lesson complete:', err);
+      alert(err.response?.data?.message || 'Failed to mark lesson complete');
     } finally {
       setMarking(false);
     }
@@ -57,10 +91,20 @@ export const LessonViewerPage = () => {
   }
 
   if (!lesson) {
-    return <div className="flex items-center justify-center min-h-screen">Lesson not found</div>;
+    return (
+      <div className="flex flex-col items-center justify-center min-h-screen gap-4">
+        <p className="text-gray-700">{error || 'Lesson not found'}</p>
+        <Button variant="outline" onClick={() => navigate(`/courses/${courseId}`)}>
+          Back to Course
+        </Button>
+      </div>
+    );
   }
 
-  const progress = ((currentLessonIndex + 1) / lessons.length) * 100;
+  const embedUrl = getEmbedUrl(lesson.videoUrl);
+  const displayProgress = courseProgress > 0 || lessons.length === 0
+    ? courseProgress
+    : Math.round(((currentLessonIndex + 1) / lessons.length) * 100);
 
   return (
     <div className="min-h-screen bg-gray-50 py-8">
@@ -78,19 +122,28 @@ export const LessonViewerPage = () => {
           {/* Main Content */}
           <div className="lg:col-span-3">
             {/* Video Player */}
-            <Card className="mb-6">
+            <Card className="mb-6 overflow-hidden">
               <div className="w-full bg-gray-900 aspect-video rounded-lg flex items-center justify-center">
-                <div className="text-center text-white">
-                  <div className="w-20 h-20 bg-blue-600 rounded-full flex items-center justify-center mx-auto mb-4">
-                    <svg className="w-8 h-8 fill-white" viewBox="0 0 24 24">
-                      <path d="M8 5v14l11-7z" />
-                    </svg>
+                {embedUrl ? (
+                  <iframe
+                    src={embedUrl}
+                    title={lesson.title}
+                    className="w-full h-full"
+                    allowFullScreen
+                  />
+                ) : lesson.videoUrl ? (
+                  <video
+                    key={lesson.videoUrl}
+                    src={lesson.videoUrl}
+                    controls
+                    className="w-full h-full object-contain"
+                  />
+                ) : (
+                  <div className="text-center text-gray-300 px-4">
+                    <p className="font-semibold">No video uploaded for this lesson</p>
+                    <p className="text-sm text-gray-400 mt-1">Use the resources or AI Notes tabs below.</p>
                   </div>
-                  <p className="font-semibold">Video Player</p>
-                  <p className="text-sm text-gray-400">
-                    {lesson.videoUrl || 'Video URL: ' + lesson.videoUrl}
-                  </p>
-                </div>
+                )}
               </div>
             </Card>
 
@@ -100,7 +153,7 @@ export const LessonViewerPage = () => {
                 <div className="flex justify-between items-start">
                   <div>
                     <CardTitle>{lesson.title}</CardTitle>
-                    <p className="text-sm text-gray-600 mt-2">{lesson.duration} minutes</p>
+                    <p className="text-sm text-gray-600 mt-2">{lesson.duration || 0} minutes</p>
                   </div>
                   {completed && (
                     <Badge className="bg-green-100 text-green-900">
@@ -109,16 +162,39 @@ export const LessonViewerPage = () => {
                   )}
                 </div>
               </CardHeader>
-              <CardContent>
+              <CardContent className="space-y-3">
                 {!completed && (
                   <Button
                     onClick={handleMarkComplete}
                     disabled={marking}
-                    className="w-full mb-4"
+                    className="w-full"
                   >
                     {marking ? 'Marking...' : 'Mark as Complete'}
                   </Button>
                 )}
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => navigate(`/ai-quiz?lessonId=${lessonId}&courseId=${courseId}`)}
+                  >
+                    <Brain className="w-4 h-4 mr-1" /> AI Quiz
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => navigate(`/ai-flashcards?lessonId=${lessonId}&courseId=${courseId}`)}
+                  >
+                    <Zap className="w-4 h-4 mr-1" /> AI Flashcards
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => navigate(`/ai-tutor?courseId=${courseId}`)}
+                  >
+                    <MessageCircle className="w-4 h-4 mr-1" /> Ask AI Tutor
+                  </Button>
+                </div>
               </CardContent>
             </Card>
 
@@ -148,43 +224,52 @@ export const LessonViewerPage = () => {
                 </button>
               </div>
 
-              {activeTab === 'content' && lesson.resources && lesson.resources.length > 0 && (
+              {activeTab === 'content' && (
                 <Card>
                   <CardContent className="p-4">
-                    <div className="space-y-2">
-                      {lesson.resources.map((resource, idx) => (
-                        <a
-                          key={idx}
-                          href={resource}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="block p-2 bg-gray-100 hover:bg-blue-100 rounded text-blue-600 text-sm"
-                        >
-                          📄 Resource {idx + 1}
-                        </a>
-                      ))}
-                    </div>
+                    {lesson.resources && lesson.resources.length > 0 ? (
+                      <div className="space-y-2">
+                        {lesson.resources.map((resource, idx) => {
+                          const url = typeof resource === 'string' ? resource : resource?.url;
+                          const label = typeof resource === 'string'
+                            ? `Resource ${idx + 1}`
+                            : (resource?.fileName || `Resource ${idx + 1}`);
+                          return (
+                            <a
+                              key={resource?._id || idx}
+                              href={url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="block p-2 bg-gray-100 hover:bg-blue-100 rounded text-blue-600 text-sm"
+                            >
+                              {label}
+                            </a>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className="text-sm text-gray-500">No downloadable resources for this lesson.</p>
+                    )}
                   </CardContent>
                 </Card>
               )}
 
               {activeTab === 'notes' && (
-                <AINotesPanel lessonId={lessonId} courseId={courseId} />
+                <AINotesPanel key={lessonId} lessonId={lessonId} courseId={courseId} />
               )}
             </div>
           </div>
 
           {/* Sidebar */}
           <div className="lg:col-span-1">
-            {/* Progress */}
             <Card className="mb-6">
               <CardHeader>
                 <CardTitle className="text-lg">Progress</CardTitle>
               </CardHeader>
               <CardContent>
-                <Progress value={progress} className="mb-2" />
+                <Progress value={displayProgress} className="mb-2" />
                 <p className="text-sm text-gray-600">
-                  Lesson {currentLessonIndex + 1} of {lessons.length}
+                  {displayProgress}% complete • Lesson {currentLessonIndex + 1} of {lessons.length}
                 </p>
               </CardContent>
             </Card>

@@ -1,4 +1,3 @@
-import React from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { Navbar } from './components/Navbar';
@@ -20,9 +19,17 @@ import { EnrolledStudentsPage } from './pages/EnrolledStudentsPage';
 import { AIToolsPage } from './pages/AIToolsPage';
 import { AIQuizPage } from './pages/AIQuizPage';
 import { AITutorPage } from './pages/AITutorPage';
+import { AIFlashcardsPage } from './pages/AIFlashcardsPage';
 import { LiveClassesPage } from './pages/LiveClassesPage';
 import { ScheduleSessionPage } from './pages/ScheduleSessionPage';
 import { MeetingRoomPage } from './pages/MeetingRoomPage';
+
+function getRoleHome(role) {
+  if (role === 'student') return '/dashboard';
+  if (role === 'instructor') return '/instructor';
+  if (role === 'admin') return '/admin';
+  return '/';
+}
 
 function AppRoutes() {
   const { user } = useAuth();
@@ -31,11 +38,18 @@ function AppRoutes() {
     <Routes>
       {/* Public Routes */}
       <Route path="/" element={<><Navbar /><LandingPage /></>} />
-      <Route path="/login" element={user ? <Navigate to="/" /> : <><Navbar /><LoginPage /></>} />
-      <Route path="/register" element={user ? <Navigate to="/" /> : <><Navbar /><RegisterPage /></>} />
+      <Route path="/login" element={user ? <Navigate to={getRoleHome(user.role)} replace /> : <><Navbar /><LoginPage /></>} />
+      <Route path="/register" element={user ? <Navigate to={getRoleHome(user.role)} replace /> : <><Navbar /><RegisterPage /></>} />
       <Route path="/courses" element={<><Navbar /><CoursesPage /></>} />
       <Route path="/courses/:courseId" element={<><Navbar /><CourseDetailsPage /></>} />
-      <Route path="/courses/:courseId/lessons/:lessonId" element={<><Navbar /><LessonViewerPage /></>} />
+      <Route
+        path="/courses/:courseId/lessons/:lessonId"
+        element={
+          <ProtectedRoute>
+            <><Navbar /><LessonViewerPage /></>
+          </ProtectedRoute>
+        }
+      />
 
       {/* AI Tools Routes */}
       <Route
@@ -61,6 +75,15 @@ function AppRoutes() {
         element={
           <ProtectedRoute requiredRole="student">
             <><Navbar /><AITutorPage /></>
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/ai-flashcards"
+        element={
+          <ProtectedRoute requiredRole="student">
+            <><Navbar /><AIFlashcardsPage /></>
           </ProtectedRoute>
         }
       />
@@ -106,7 +129,7 @@ function AppRoutes() {
       <Route
         path="/instructor/course/:courseId/edit"
         element={
-          <ProtectedRoute requiredRole="instructor">
+          <ProtectedRoute requiredRole={['instructor', 'admin']}>
             <><Navbar /><EditCoursePage /></>
           </ProtectedRoute>
         }

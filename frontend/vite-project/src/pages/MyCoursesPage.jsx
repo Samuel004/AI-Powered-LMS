@@ -1,8 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getEnrolledCourses } from '../api/endpoints';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/Card';
-import { Badge } from '../components/Badge';
+import { Card, CardContent } from '../components/Card';
 import { Button } from '../components/Button';
 import { Progress } from '../components/Progress';
 import { Clock, BookOpen } from 'lucide-react';
@@ -72,7 +71,7 @@ export const MyCoursesPage = () => {
                       </div>
                       <div className="flex items-center gap-1">
                         <Clock className="w-4 h-4" />
-                        {course.lessons?.length || 0} total
+                        {enrollment.totalLessons ?? course.lessons?.length ?? 0} total
                       </div>
                     </div>
 

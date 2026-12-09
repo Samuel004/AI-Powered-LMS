@@ -1,26 +1,67 @@
-import React, { useState } from 'react';
+import { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { getEnrolledCourses, getLessonsByCourse } from '../api/endpoints';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/Card';
 import { Button } from '../components/Button';
 import { Badge } from '../components/Badge';
 import { Loader, Sparkles, RotateCw } from 'lucide-react';
 import api from '../api/client';
 
-export const AIFlashcardsPage = ({ lessonId, courseId }) => {
+export const AIFlashcardsPage = ({ lessonId: propLessonId, courseId: propCourseId }) => {
+  const [searchParams] = useSearchParams();
+  const [selectedCourseId, setSelectedCourseId] = useState(propCourseId || searchParams.get('courseId') || '');
+  const [selectedLessonId, setSelectedLessonId] = useState(propLessonId || searchParams.get('lessonId') || '');
+  const [courses, setCourses] = useState([]);
+  const [lessons, setLessons] = useState([]);
+
   const [flashcards, setFlashcards] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isFlipped, setIsFlipped] = useState(false);
 
+  useEffect(() => {
+    if (selectedLessonId) return;
+    getEnrolledCourses()
+      .then((res) => {
+        const list = res.data.courses || [];
+        setCourses(list);
+        if (!selectedCourseId && list.length > 0) {
+          setSelectedCourseId(list[0]._id);
+        }
+      })
+      .catch(() => {});
+  }, [selectedLessonId, selectedCourseId]);
+
+  useEffect(() => {
+    if (!selectedCourseId || propLessonId || searchParams.get('lessonId')) return;
+    getLessonsByCourse(selectedCourseId)
+      .then((res) => {
+        const list = Array.isArray(res.data) ? res.data : (res.data.lessons || []);
+        setLessons(list);
+        if (list.length > 0) setSelectedLessonId(list[0]._id);
+      })
+      .catch(() => setLessons([]));
+  }, [selectedCourseId, propLessonId, searchParams]);
+
   const generateFlashcards = async () => {
+    if (!selectedLessonId) {
+      setError('Please select an enrolled course lesson first.');
+      return;
+    }
     try {
       setLoading(true);
       setError('');
       const response = await api.post('/api/ai/generate-flashcards', {
-        lessonId,
-        courseId,
+        lessonId: selectedLessonId,
+        courseId: selectedCourseId,
       });
-      setFlashcards(response.data.flashcards);
+      const cards = response.data.flashcards || [];
+      if (cards.length === 0) {
+        setError('No flashcards were generated. Please try again.');
+        return;
+      }
+      setFlashcards(cards);
       setCurrentIndex(0);
       setIsFlipped(false);
     } catch (err) {
@@ -30,52 +71,80 @@ export const AIFlashcardsPage = ({ lessonId, courseId }) => {
     }
   };
 
-  if (!flashcards) {
+  if (!flashcards || flashcards.length === 0) {
     return (
-      <Card>
-        <CardHeader>
-          <div className="flex justify-between items-center">
-            <CardTitle className="flex items-center gap-2">
-              <Sparkles className="w-5 h-5 text-blue-600" />
-              AI Flashcards
-            </CardTitle>
-            <Badge>AI</Badge>
-          </div>
-        </CardHeader>
-        <CardContent>
-          {error && (
-            <div className="mb-4 p-3 bg-red-100 border border-red-400 text-red-700 rounded text-sm">
-              {error}
-            </div>
-          )}
+      <div className="min-h-screen bg-gray-50 py-8">
+        <div className="max-w-3xl mx-auto px-4">
+          <Card>
+            <CardHeader>
+              <div className="flex justify-between items-center">
+                <CardTitle className="flex items-center gap-2">
+                  <Sparkles className="w-5 h-5 text-blue-600" />
+                  AI Flashcards
+                </CardTitle>
+                <Badge>AI</Badge>
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {error && (
+                <div className="p-3 bg-red-100 border border-red-400 text-red-700 rounded text-sm">
+                  {error}
+                </div>
+              )}
 
-          <Button
-            onClick={generateFlashcards}
-            disabled={loading}
-            className="w-full"
-          >
-            {loading ? (
-              <>
-                <Loader className="w-4 h-4 mr-2 animate-spin" />
-                Generating Flashcards...
-              </>
-            ) : (
-              <>
-                <Sparkles className="w-4 h-4 mr-2" />
-                Generate Flashcards
-              </>
-            )}
-          </Button>
-        </CardContent>
-      </Card>
+              {!propLessonId && !searchParams.get('lessonId') && courses.length > 0 && (
+                <div className="space-y-3">
+                  <select
+                    value={selectedCourseId}
+                    onChange={(e) => setSelectedCourseId(e.target.value)}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-white text-sm"
+                  >
+                    {courses.map((c) => (
+                      <option key={c._id} value={c._id}>{c.title}</option>
+                    ))}
+                  </select>
+                  <select
+                    value={selectedLessonId}
+                    onChange={(e) => setSelectedLessonId(e.target.value)}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-white text-sm"
+                  >
+                    {lessons.map((l) => (
+                      <option key={l._id} value={l._id}>{l.title}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <Button
+                onClick={generateFlashcards}
+                disabled={loading || !selectedLessonId}
+                className="w-full"
+              >
+                {loading ? (
+                  <>
+                    <Loader className="w-4 h-4 mr-2 animate-spin" />
+                    Generating Flashcards...
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-4 h-4 mr-2" />
+                    Generate Flashcards
+                  </>
+                )}
+              </Button>
+            </CardContent>
+          </Card>
+        </div>
+      </div>
     );
   }
 
-  const card = flashcards[currentIndex];
+  const card = flashcards[currentIndex] || flashcards[0];
   const progress = ((currentIndex + 1) / flashcards.length) * 100;
 
   return (
-    <div className="space-y-4">
+    <div className="min-h-screen bg-gray-50 py-8">
+      <div className="max-w-3xl mx-auto px-4 space-y-4">
       <Card>
         <CardHeader>
           <div className="flex justify-between items-center mb-2">
@@ -177,6 +246,7 @@ export const AIFlashcardsPage = ({ lessonId, courseId }) => {
           </Button>
         </CardContent>
       </Card>
+      </div>
     </div>
   );
 };

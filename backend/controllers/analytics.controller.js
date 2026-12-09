@@ -3,11 +3,15 @@ import Enrollment from "../models/Enrollment.model.js";
 import Payment from "../models/Payment.model.js";
 import User from "../models/User.model.js";
 import Submission from "../models/Submission.model.js";
+import { isValidObjectId, toObjectId } from "../lib/validators.js";
 
 // Get course analytics (instructor)
 export const getCourseAnalytics = async (req, res) => {
   try {
     const { courseId } = req.params;
+    if (!isValidObjectId(courseId)) {
+      return res.status(400).json({ message: "Invalid course ID" });
+    }
     const instructorId = req.user.userId;
 
     const course = await Course.findById(courseId);
@@ -15,18 +19,16 @@ export const getCourseAnalytics = async (req, res) => {
       return res.status(403).json({ message: "Not authorized" });
     }
 
-    // Total enrolled
+    const courseObjectId = toObjectId(courseId);
     const totalEnrolled = await Enrollment.countDocuments({ course: courseId });
 
-    // Revenue
     const revenue = await Payment.aggregate([
-      { $match: { course: courseId, status: "completed" } },
+      { $match: { course: courseObjectId, status: "completed" } },
       { $group: { _id: null, total: { $sum: "$amount" } } }
     ]);
 
-    // Progress distribution
     const progressDist = await Enrollment.aggregate([
-      { $match: { course: courseId } },
+      { $match: { course: courseObjectId } },
       {
         $group: {
           _id: null,
@@ -40,9 +42,8 @@ export const getCourseAnalytics = async (req, res) => {
       }
     ]);
 
-    // Enrollment over time
     const enrollmentTrend = await Enrollment.aggregate([
-      { $match: { course: courseId } },
+      { $match: { course: courseObjectId } },
       {
         $group: {
           _id: {
@@ -62,7 +63,7 @@ export const getCourseAnalytics = async (req, res) => {
       },
       stats: {
         totalEnrolled,
-        revenue: revenue[0]?.total || 0,
+        revenue: Math.round(((revenue[0]?.total || 0) / 100) * 100) / 100,
         progressStats: progressDist[0] || {},
         enrollmentTrend
       }
@@ -78,17 +79,16 @@ export const getRevenueAnalytics = async (req, res) => {
     const instructorId = req.user.userId;
     const { period = "month" } = req.query;
 
-    let dateFilter = new Date();
-    if (period === "week") dateFilter.setDate(dateFilter.getDate() - 7);
-    else if (period === "month") dateFilter.setMonth(dateFilter.getMonth() - 1);
+    const dateFilter = new Date();
+    if (period === "day") dateFilter.setDate(dateFilter.getDate() - 1);
+    else if (period === "week") dateFilter.setDate(dateFilter.getDate() - 7);
     else if (period === "year") dateFilter.setFullYear(dateFilter.getFullYear() - 1);
+    else dateFilter.setMonth(dateFilter.getMonth() - 1);
 
-    // Get instructor courses
     const courses = await Course.find({ instructor: instructorId }).select("_id");
-    const courseIds = courses.map(c => c._id);
+    const courseIds = courses.map((c) => c._id);
 
-    // Revenue by course
-    const revenueBycourse = await Payment.aggregate([
+    const revenueByCourse = await Payment.aggregate([
       {
         $match: {
           course: { $in: courseIds },
@@ -114,7 +114,6 @@ export const getRevenueAnalytics = async (req, res) => {
       { $sort: { revenue: -1 } }
     ]);
 
-    // Total revenue
     const total = await Payment.aggregate([
       {
         $match: {
@@ -148,34 +147,30 @@ export const getStudentAnalytics = async (req, res) => {
   try {
     const studentId = req.user.userId;
 
-    // Enrollment stats
-    const enrollments = await Enrollment.find({ student: studentId })
+    const rawEnrollments = await Enrollment.find({ student: studentId })
       .populate("course", "title");
+    const enrollments = rawEnrollments.filter((e) => e.course);
 
     const totalCourses = enrollments.length;
-    const completedCourses = enrollments.filter(e => e.progress === 100).length;
-    const inProgressCourses = enrollments.filter(e => e.progress > 0 && e.progress < 100).length;
+    const completedCourses = enrollments.filter((e) => e.progress === 100).length;
+    const inProgressCourses = enrollments.filter((e) => e.progress > 0 && e.progress < 100).length;
 
-    // Average progress
     const avgProgress = enrollments.length > 0
-      ? enrollments.reduce((sum, e) => sum + e.progress, 0) / enrollments.length
+      ? enrollments.reduce((sum, e) => sum + (e.progress || 0), 0) / enrollments.length
       : 0;
 
-    // Progress distribution
     const progressDistribution = {
-      notStarted: enrollments.filter(e => e.progress === 0).length,
+      notStarted: enrollments.filter((e) => e.progress === 0).length,
       inProgress: inProgressCourses,
       completed: completedCourses
     };
 
-    // Assignment performance
     const submissions = await Submission.find({ student: studentId });
-    const graded = submissions.filter(s => s.status === "graded");
+    const graded = submissions.filter((s) => s.status === "graded");
     const avgGrade = graded.length > 0
-      ? graded.reduce((sum, s) => sum + s.grade, 0) / graded.length
+      ? graded.reduce((sum, s) => sum + (s.grade || 0), 0) / graded.length
       : 0;
 
-    // Learning time (estimated from enrollments)
     const totalEnrollmentDays = enrollments.reduce((sum, e) => {
       const days = (new Date() - new Date(e.enrolledAt)) / (1000 * 60 * 60 * 24);
       return sum + days;
@@ -198,10 +193,12 @@ export const getStudentAnalytics = async (req, res) => {
         totalEnrollmentDays: Math.round(totalEnrollmentDays),
         averageDaysPerCourse: enrollments.length > 0 ? Math.round(totalEnrollmentDays / enrollments.length) : 0
       },
-      courses: enrollments.map(e => ({
+      courses: enrollments.map((e) => ({
         courseTitle: e.course.title,
         progress: e.progress,
-        completedLessons: e.completedLessons.length,
+        completedLessons: typeof e.completedLessons === "number"
+          ? e.completedLessons
+          : (e.completedLessonIds?.length || 0),
         enrolledDate: e.enrolledAt
       }))
     });

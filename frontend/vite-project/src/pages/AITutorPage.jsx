@@ -1,19 +1,33 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Card, CardContent, CardHeader, CardTitle } from '../components/Card';
+import { useState, useRef, useEffect } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { getEnrolledCourses } from '../api/endpoints';
+import { Card, CardContent } from '../components/Card';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
-import { Badge } from '../components/Badge';
 import { Loader, Send, Trash2, MessageCircle } from 'lucide-react';
 import api from '../api/client';
 
-export const AITutorPage = ({ courseId }) => {
+export const AITutorPage = ({ courseId: propCourseId }) => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const [selectedCourseId, setSelectedCourseId] = useState(propCourseId || searchParams.get('courseId') || '');
+  const [courses, setCourses] = useState([]);
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const messagesEndRef = useRef(null);
+
+  useEffect(() => {
+    if (propCourseId || searchParams.get('courseId')) return;
+    getEnrolledCourses()
+      .then((res) => {
+        const list = res.data.courses || [];
+        setCourses(list);
+        if (list.length > 0) setSelectedCourseId(list[0]._id);
+      })
+      .catch(() => {});
+  }, [propCourseId, searchParams]);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -25,10 +39,19 @@ export const AITutorPage = ({ courseId }) => {
 
   const sendMessage = async () => {
     if (!input.trim()) return;
+    if (!selectedCourseId) {
+      setError('Please select an enrolled course first.');
+      return;
+    }
 
-    const userMessage = input;
+    const userMessage = input.trim();
+    const conversationHistory = messages.map((m) => ({
+      role: m.role === 'user' ? 'student' : 'tutor',
+      text: m.text,
+    }));
+
     setInput('');
-    setMessages([...messages, { role: 'user', text: userMessage }]);
+    setMessages((prev) => [...prev, { role: 'user', text: userMessage }]);
 
     try {
       setLoading(true);
@@ -36,13 +59,13 @@ export const AITutorPage = ({ courseId }) => {
 
       const response = await api.post('/api/ai/chat', {
         message: userMessage,
-        courseId,
-        history: messages,
+        courseId: selectedCourseId,
+        conversationHistory,
       });
 
       setMessages((prev) => [
         ...prev,
-        { role: 'assistant', text: response.data.response },
+        { role: 'assistant', text: response.data.response || response.data.tutorResponse },
       ]);
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to get response');
@@ -61,14 +84,30 @@ export const AITutorPage = ({ courseId }) => {
     <div className="min-h-screen bg-gray-50 py-8">
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 h-screen flex flex-col">
         {/* Header */}
-        <div className="mb-4 flex justify-between items-center">
+        <div className="mb-4 flex justify-between items-center gap-4">
           <div>
             <h1 className="text-3xl font-bold">AI Tutor</h1>
             <p className="text-gray-600">Ask questions about the course content</p>
           </div>
-          <Button variant="outline" onClick={() => navigate(-1)}>
-            Back
-          </Button>
+          <div className="flex items-center gap-2">
+            {courses.length > 0 && (
+              <select
+                value={selectedCourseId}
+                onChange={(e) => {
+                  setSelectedCourseId(e.target.value);
+                  setMessages([]);
+                }}
+                className="px-3 py-2 border border-gray-300 rounded-lg bg-white text-sm"
+              >
+                {courses.map((c) => (
+                  <option key={c._id} value={c._id}>{c.title}</option>
+                ))}
+              </select>
+            )}
+            <Button variant="outline" onClick={() => navigate(-1)}>
+              Back
+            </Button>
+          </div>
         </div>
 
         {/* Chat Container */}
@@ -97,7 +136,7 @@ export const AITutorPage = ({ courseId }) => {
                       : 'bg-gray-200 text-gray-900 rounded-bl-none'
                   }`}
                 >
-                  <p className="text-sm leading-relaxed">{msg.text}</p>
+                  <p className="text-sm leading-relaxed whitespace-pre-wrap">{msg.text}</p>
                 </div>
               </div>
             ))}
@@ -126,7 +165,7 @@ export const AITutorPage = ({ courseId }) => {
                 placeholder="Ask your question..."
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                onKeyPress={(e) => e.key === 'Enter' && sendMessage()}
+                onKeyDown={(e) => e.key === 'Enter' && sendMessage()}
                 disabled={loading}
                 className="flex-1"
               />

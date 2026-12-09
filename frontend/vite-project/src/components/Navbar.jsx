@@ -1,5 +1,5 @@
 import React from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { Button } from './Button';
 import { Menu, X, LogOut, BookOpen, Sparkles } from 'lucide-react';
@@ -9,8 +9,8 @@ export const Navbar = () => {
   const navigate = useNavigate();
   const [isOpen, setIsOpen] = React.useState(false);
 
-  const handleLogout = () => {
-    logout();
+  const handleLogout = async () => {
+    await logout();
     navigate('/');
   };
 

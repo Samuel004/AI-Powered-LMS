@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getCourses, getCourseCategories } from '../api/endpoints';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/Card';
+import { Card, CardContent } from '../components/Card';
 import { Badge } from '../components/Badge';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
@@ -12,29 +12,55 @@ export const CoursesPage = () => {
   const [courses, setCourses] = useState([]);
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [category, setCategory] = useState('');
   const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
 
   useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search), 300);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  useEffect(() => {
+    getCourseCategories()
+      .then((categoriesRes) => {
+        const categoryData = categoriesRes.data.categories || [];
+        setCategories(categoryData.map((item) => (typeof item === 'string' ? item : item.name)).filter(Boolean));
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
     const fetchData = async () => {
       try {
-        const [coursesRes, categoriesRes] = await Promise.all([
-          getCourses(page, 12, search, category),
-          getCourseCategories(),
-        ]);
-        setCourses(Array.isArray(coursesRes.data) ? coursesRes.data : (coursesRes.data.courses || coursesRes.data.data || []));
-        const categoryData = categoriesRes.data.categories || [];
-        setCategories(categoryData.map((item) => typeof item === 'string' ? item : item.name));
-      } catch (error) {
-        console.error('Failed to fetch courses:', error);
+        setLoading(true);
+        setError('');
+        const coursesRes = await getCourses(page, 12, debouncedSearch, category);
+        if (cancelled) return;
+        const list = Array.isArray(coursesRes.data)
+          ? coursesRes.data
+          : (coursesRes.data.courses || coursesRes.data.data || []);
+        setCourses(list);
+        setTotalPages(coursesRes.data.pagination?.totalPages || 1);
+      } catch (err) {
+        if (!cancelled) {
+          console.error('Failed to fetch courses:', err);
+          setError('Failed to load courses');
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
     fetchData();
-  }, [search, category, page]);
+    return () => {
+      cancelled = true;
+    };
+  }, [debouncedSearch, category, page]);
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -92,6 +118,12 @@ export const CoursesPage = () => {
           </div>
         </div>
 
+        {error && (
+          <div className="mb-6 p-4 bg-red-50 border border-red-200 text-red-700 rounded-lg">
+            {error}
+          </div>
+        )}
+
         {/* Courses Grid */}
         {loading ? (
           <div className="flex items-center justify-center h-64">Loading courses...</div>
@@ -100,10 +132,14 @@ export const CoursesPage = () => {
             {courses.map((course) => (
               <Card
                 key={course._id}
-                className="hover:shadow-lg transition-shadow cursor-pointer"
+                className="hover:shadow-lg transition-shadow cursor-pointer overflow-hidden"
                 onClick={() => navigate(`/courses/${course._id}`)}
               >
-                <div className="h-48 bg-gradient-to-r from-blue-400 to-indigo-600 rounded-t-lg" />
+                {course.thumbnail ? (
+                  <img src={course.thumbnail} alt={course.title} className="w-full h-48 object-cover" />
+                ) : (
+                  <div className="h-48 bg-gradient-to-r from-blue-400 to-indigo-600 rounded-t-lg" />
+                )}
                 <CardContent className="pt-4">
                   <div className="flex justify-between items-start mb-2">
                     <h3 className="font-bold text-lg">{course.title}</h3>
@@ -134,11 +170,11 @@ export const CoursesPage = () => {
             >
               Previous
             </Button>
-            <Button variant="ghost">{page}</Button>
+            <Button variant="ghost">{page} / {totalPages}</Button>
             <Button
               variant="outline"
               onClick={() => setPage(page + 1)}
-              disabled={courses.length < 12}
+              disabled={page >= totalPages}
             >
               Next
             </Button>

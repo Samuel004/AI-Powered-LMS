@@ -1,11 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { getCourses, getTopCourses } from '../api/endpoints';
+import { getTopCourses } from '../api/endpoints';
 import { Button } from '../components/Button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/Card';
+import { Card, CardContent } from '../components/Card';
 import { Badge } from '../components/Badge';
 import { useAuth } from '../context/AuthContext';
-import { Sparkles, BookOpen, Users, Award } from 'lucide-react';
+import { Sparkles, Users, Award } from 'lucide-react';
 
 export const LandingPage = () => {
   const navigate = useNavigate();
@@ -17,7 +17,8 @@ export const LandingPage = () => {
     const fetchCourses = async () => {
       try {
         const response = await getTopCourses();
-        setTopCourses(response.data.courses?.slice(0, 3) || []);
+        const list = response.data.topCourses || response.data.courses || [];
+        setTopCourses(list.slice(0, 3));
       } catch (error) {
         console.error('Failed to fetch courses:', error);
       } finally {
@@ -61,7 +62,12 @@ export const LandingPage = () => {
                 <>
                   <Button
                     size="lg"
-                    onClick={() => user.role === 'student' ? navigate('/dashboard') : navigate('/courses')}
+                    onClick={() => {
+                      if (user.role === 'student') navigate('/dashboard');
+                      else if (user.role === 'instructor') navigate('/instructor');
+                      else if (user.role === 'admin') navigate('/admin');
+                      else navigate('/courses');
+                    }}
                   >
                     Go to Platform
                   </Button>

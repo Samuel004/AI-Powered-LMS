@@ -8,7 +8,8 @@ import {
   getAllPayments,
   getRevenueAnalytics,
   handleStripeWebhook,
-  createCheckoutSession
+  createCheckoutSession,
+  verifyCheckoutSession
 } from "../controllers/payment.controller.js";
 
 const router = express.Router();
@@ -18,6 +19,9 @@ router.post("/:courseId/intent", protectRoute, createPaymentIntent);
 
 // Confirm payment
 router.post("/:courseId/confirm", protectRoute, confirmPayment);
+
+// Verify hosted checkout session fallback
+router.get("/checkout/:sessionId/verify", protectRoute, verifyCheckoutSession);
 
 // Get user's payment history
 router.get("/history", protectRoute, getPaymentHistory);

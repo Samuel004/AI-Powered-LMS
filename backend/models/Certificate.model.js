@@ -5,7 +5,7 @@ const certificateSchema = new mongoose.Schema({
   course: { type: mongoose.Schema.Types.ObjectId, ref: "Course", required: true },
   instructor: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
   
-  certificateNumber: { type: String, unique: true },
+  certificateNumber: { type: String, unique: true, sparse: true },
   issuedDate: { type: Date, default: Date.now },
   completionDate: Date,
   
@@ -18,6 +18,8 @@ const certificateSchema = new mongoose.Schema({
   
   createdAt: { type: Date, default: Date.now }
 });
+
+certificateSchema.index({ student: 1, course: 1 }, { unique: true });
 
 const Certificate = mongoose.model("Certificate", certificateSchema);
 

@@ -1,10 +1,25 @@
+import cloudinary from "cloudinary";
 import Lesson from "../models/Lesson.model.js";
 import Course from "../models/Course.model.js";
+import Assignment from "../models/Assignment.model.js";
+import Submission from "../models/Submission.model.js";
+import { isValidObjectId } from "../lib/validators.js";
+
+function extractFileUrl(file) {
+  return file?.path || file?.secure_url || file?.url;
+}
+
+function extractFileName(file) {
+  return file?.originalname || file?.original_name || file?.filename;
+}
 
 // Upload lesson video
 export const uploadLessonVideo = async (req, res) => {
   try {
     const { lessonId } = req.params;
+    if (!isValidObjectId(lessonId)) {
+      return res.status(400).json({ message: "Invalid lesson ID" });
+    }
     const instructorId = req.user.userId;
 
     if (!req.file) {
@@ -12,17 +27,18 @@ export const uploadLessonVideo = async (req, res) => {
     }
 
     const lesson = await Lesson.findById(lessonId).populate("course");
-    if (!lesson) {
+    if (!lesson || !lesson.course) {
       return res.status(404).json({ message: "Lesson not found" });
     }
 
-    // Verify instructor
     if (lesson.course.instructor.toString() !== instructorId.toString()) {
       return res.status(403).json({ message: "Not authorized" });
     }
 
-    // File uploaded via multer-storage-cloudinary
-    const videoUrl = req.file.secure_url;
+    const videoUrl = extractFileUrl(req.file);
+    if (!videoUrl) {
+      return res.status(500).json({ message: "Upload succeeded but no URL returned" });
+    }
 
     lesson.videoUrl = videoUrl;
     await lesson.save();
@@ -41,6 +57,9 @@ export const uploadLessonVideo = async (req, res) => {
 export const uploadLessonResource = async (req, res) => {
   try {
     const { lessonId } = req.params;
+    if (!isValidObjectId(lessonId)) {
+      return res.status(400).json({ message: "Invalid lesson ID" });
+    }
     const instructorId = req.user.userId;
 
     if (!req.file) {
@@ -48,22 +67,20 @@ export const uploadLessonResource = async (req, res) => {
     }
 
     const lesson = await Lesson.findById(lessonId).populate("course");
-    if (!lesson) {
+    if (!lesson || !lesson.course) {
       return res.status(404).json({ message: "Lesson not found" });
     }
 
-    // Verify instructor
     if (lesson.course.instructor.toString() !== instructorId.toString()) {
       return res.status(403).json({ message: "Not authorized" });
     }
 
-    const resourceUrl = req.file.secure_url;
-    const fileName = req.file.original_name || req.file.filename;
+    const resourceUrl = extractFileUrl(req.file);
+    const fileName = extractFileName(req.file);
 
-    // Add to resources array
     lesson.resources.push({
       url: resourceUrl,
-      fileName: fileName
+      fileName
     });
 
     await lesson.save();
@@ -83,6 +100,9 @@ export const uploadLessonResource = async (req, res) => {
 export const uploadCourseThumbnail = async (req, res) => {
   try {
     const { courseId } = req.params;
+    if (!isValidObjectId(courseId)) {
+      return res.status(400).json({ message: "Invalid course ID" });
+    }
     const instructorId = req.user.userId;
 
     if (!req.file) {
@@ -94,12 +114,11 @@ export const uploadCourseThumbnail = async (req, res) => {
       return res.status(404).json({ message: "Course not found" });
     }
 
-    // Verify instructor
     if (course.instructor.toString() !== instructorId.toString()) {
       return res.status(403).json({ message: "Not authorized" });
     }
 
-    const thumbnailUrl = req.file.secure_url;
+    const thumbnailUrl = extractFileUrl(req.file);
 
     course.thumbnail = thumbnailUrl;
     await course.save();
@@ -118,20 +137,31 @@ export const uploadCourseThumbnail = async (req, res) => {
 export const uploadAssignmentAttachment = async (req, res) => {
   try {
     const { assignmentId } = req.params;
+    if (!isValidObjectId(assignmentId)) {
+      return res.status(400).json({ message: "Invalid assignment ID" });
+    }
     const instructorId = req.user.userId;
 
     if (!req.files || req.files.length === 0) {
       return res.status(400).json({ message: "No files provided" });
     }
 
-    // Note: Requires Assignment model to have attachments field
-    // This endpoint stores attachment URLs for reference
+    const assignment = await Assignment.findById(assignmentId);
+    if (!assignment) {
+      return res.status(404).json({ message: "Assignment not found" });
+    }
+    if (assignment.instructor.toString() !== instructorId.toString()) {
+      return res.status(403).json({ message: "Not authorized" });
+    }
 
-    const attachmentUrls = req.files.map(file => ({
-      url: file.secure_url,
-      fileName: file.original_name || file.filename,
+    const attachmentUrls = req.files.map((file) => ({
+      url: extractFileUrl(file),
+      fileName: extractFileName(file),
       uploadedAt: new Date()
     }));
+
+    assignment.attachments.push(...attachmentUrls.map((a) => a.url).filter(Boolean));
+    await assignment.save();
 
     return res.status(200).json({
       message: "Attachments uploaded successfully",
@@ -147,17 +177,31 @@ export const uploadAssignmentAttachment = async (req, res) => {
 export const uploadSubmissionFile = async (req, res) => {
   try {
     const { submissionId } = req.params;
+    if (!isValidObjectId(submissionId)) {
+      return res.status(400).json({ message: "Invalid submission ID" });
+    }
     const studentId = req.user.userId;
 
     if (!req.files || req.files.length === 0) {
       return res.status(400).json({ message: "No files provided" });
     }
 
-    const submissionFiles = req.files.map(file => ({
-      url: file.secure_url,
-      fileName: file.original_name || file.filename,
+    const submission = await Submission.findById(submissionId);
+    if (!submission) {
+      return res.status(404).json({ message: "Submission not found" });
+    }
+    if (submission.student.toString() !== studentId.toString()) {
+      return res.status(403).json({ message: "Not authorized" });
+    }
+
+    const submissionFiles = req.files.map((file) => ({
+      url: extractFileUrl(file),
+      fileName: extractFileName(file),
       uploadedAt: new Date()
     }));
+
+    submission.attachments.push(...submissionFiles.map((f) => f.url).filter(Boolean));
+    await submission.save();
 
     return res.status(200).json({
       message: "Submission files uploaded successfully",
@@ -178,12 +222,13 @@ export const deleteFile = async (req, res) => {
       return res.status(400).json({ message: "Public ID required" });
     }
 
-    // In production, implement Cloudinary delete via API
-    // For now, return success - can be extended later
+    const decodedId = decodeURIComponent(publicId);
+    const result = await cloudinary.v2.uploader.destroy(decodedId);
 
     return res.status(200).json({
-      message: "File deletion queued",
-      publicId
+      message: "File deleted",
+      publicId: decodedId,
+      result
     });
   } catch (error) {
     return res.status(500).json({ message: "Error deleting file", error: error.message });

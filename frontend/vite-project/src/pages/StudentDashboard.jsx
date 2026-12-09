@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { getStudentDashboard, getStudentStats } from '../api/endpoints';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/Card';
 import { Progress } from '../components/Progress';
@@ -37,7 +37,7 @@ export const StudentDashboard = () => {
     {
       icon: BookOpen,
       label: 'Enrolled Courses',
-      value: stats?.enrolledCourses || 0,
+      value: stats?.totalCourses ?? stats?.enrolledCourses ?? 0,
     },
     {
       icon: Target,
@@ -84,10 +84,10 @@ export const StudentDashboard = () => {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {dashboard?.enrolledCourses?.length > 0 ? (
               dashboard.enrolledCourses.map((course) => (
-                <Card key={course._id}>
+                <Card key={course.courseId || course._id}>
                   <CardHeader>
-                    <CardTitle className="text-lg">{course.title}</CardTitle>
-                    <CardDescription>By {course.instructor?.name}</CardDescription>
+                    <CardTitle className="text-lg">{course.courseName || course.title}</CardTitle>
+                    <CardDescription>By {course.instructor?.name || 'Instructor'}</CardDescription>
                   </CardHeader>
                   <CardContent className="space-y-4">
                     <div>
@@ -117,11 +117,13 @@ export const StudentDashboard = () => {
             <h2 className="text-2xl font-bold mb-4">Completed Courses</h2>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               {dashboard.completedCourses.map((course) => (
-                <Card key={course._id} className="border-green-200 bg-green-50">
+                <Card key={course.courseId || course._id} className="border-green-200 bg-green-50">
                   <CardContent className="pt-6 flex items-center justify-between">
                     <div>
-                      <h3 className="font-semibold">{course.title}</h3>
-                      <p className="text-sm text-gray-600">Completed on {course.completedAt?.split('T')[0]}</p>
+                      <h3 className="font-semibold">{course.courseName || course.title}</h3>
+                      <p className="text-sm text-gray-600">
+                        Completed {(course.completedAt || course.enrolledAt)?.split('T')[0]}
+                      </p>
                     </div>
                     <Badge variant="secondary">Completed</Badge>
                   </CardContent>
