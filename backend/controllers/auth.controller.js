@@ -3,12 +3,15 @@ import bcrypt from "bcryptjs";
 import { generateToken } from "../lib/utils.js";
 
 export const signup = async(req,res) => {
-
-    const { name,email,pass,role = "student" } = req.body;
-
     try{
+        const { name, email, pass, role = "student" } = req.body || {};
 
-        if(!name ||!email ||!pass){
+        if(typeof name !== "string" || typeof email !== "string" || typeof pass !== "string"){
+            return res.status(400).json({message:"Please fill out all the fields!"});
+        }
+        const trimmedName = name.trim();
+        const normalizedEmail = email.trim().toLowerCase();
+        if(!trimmedName || !normalizedEmail || !pass){
             return res.status(400).json({message:"Please fill out all the fields!"});
         }
         if(pass.length < 10){
@@ -18,7 +21,7 @@ export const signup = async(req,res) => {
             return res.status(400).json({message:"Invalid role!"});
         }
 
-        const existingUser = await User.findOne({email})
+        const existingUser = await User.findOne({email: normalizedEmail});
         if(existingUser) return res.status(400).json({message:"Email already exists!"});
 
         const salt  = await bcrypt.genSalt(10);
@@ -26,49 +29,51 @@ export const signup = async(req,res) => {
         const hashedPassword = await bcrypt.hash(pass,salt);
 
         const newUser = await User.create({
-            name,
-            email,
+            name: trimmedName,
+            email: normalizedEmail,
             password:hashedPassword,
             role
         });
 
         const token = generateToken(newUser,res);
-        res.status(201).json({
+        return res.status(201).json({
             message:"User has been created Successfully!",
             token,
             user:{_id:newUser._id,name:newUser.name,email:newUser.email,role:newUser.role}
         });
 
     }catch(err){
-        res.status(500).json({message:err.message});
+        return res.status(500).json({message:err.message});
     }
 };
 
 export const login = async(req,res) => {
     try{
-        const { email , pass} = req.body;
+        const { email, pass } = req.body || {};
 
-        if(!email) return res.status(404).json({message:"Enter your Email!!"});
-        if(!pass) return res.status(404).json({message:"Enter your password!!"});
+        if(typeof email !== "string" || !email.trim()) return res.status(400).json({message:"Enter your Email!!"});
+        if(typeof pass !== "string" || !pass) return res.status(400).json({message:"Enter your password!!"});
 
-        const user = await User.findOne({email})
+        const normalizedEmail = email.trim().toLowerCase();
+        const user = await User.findOne({email: normalizedEmail});
 
-        if(!user) return res.status(404).json({message:"User not Found!!"});
+        if(!user) return res.status(401).json({message:"Invalid email or password!"});
+        if(user.isSuspended) return res.status(403).json({message:"Account is suspended!"});
 
-        const isMatch = await bcrypt.compare(pass,user.password)
+        const isMatch = await bcrypt.compare(pass,user.password);
 
-        if(!isMatch) return res.status(400).json({message:"Invalid Password!"});
+        if(!isMatch) return res.status(401).json({message:"Invalid email or password!"});
 
 
         const token = generateToken(user,res);
-        res.json({
+        return res.json({
             message:" Logged in Successfully!",
             token,
             user:{_id:user._id,name:user.name,email:user.email,role:user.role}
         });
 
     }catch(err){
-        res.status(500).json({message:err.message});
+        return res.status(500).json({message:err.message});
     }
 };
 

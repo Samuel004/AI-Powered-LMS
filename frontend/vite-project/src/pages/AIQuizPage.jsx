@@ -1,29 +1,68 @@
-import React, { useState } from 'react';
-import { Card, CardContent, CardHeader, CardTitle } from '../components/Card';
+import { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { getEnrolledCourses, getLessonsByCourse } from '../api/endpoints';
+import { Card, CardContent } from '../components/Card';
 import { Button } from '../components/Button';
 import { Badge } from '../components/Badge';
 import { Loader, Sparkles, CheckCircle, XCircle } from 'lucide-react';
 import api from '../api/client';
 
-export const AIQuizPage = ({ lessonId, courseId }) => {
+export const AIQuizPage = ({ lessonId: propLessonId, courseId: propCourseId }) => {
+  const [searchParams] = useSearchParams();
+  const [selectedCourseId, setSelectedCourseId] = useState(propCourseId || searchParams.get('courseId') || '');
+  const [selectedLessonId, setSelectedLessonId] = useState(propLessonId || searchParams.get('lessonId') || '');
+  const [courses, setCourses] = useState([]);
+  const [lessons, setLessons] = useState([]);
+
   const [quiz, setQuiz] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [answers, setAnswers] = useState({});
   const [submitted, setSubmitted] = useState(false);
   const [score, setScore] = useState(null);
+  const [quizResult, setQuizResult] = useState(null);
+
+  useEffect(() => {
+    if (selectedLessonId) return;
+    getEnrolledCourses()
+      .then((res) => {
+        const list = res.data.courses || [];
+        setCourses(list);
+        if (!selectedCourseId && list.length > 0) {
+          setSelectedCourseId(list[0]._id);
+        }
+      })
+      .catch(() => {});
+  }, [selectedLessonId, selectedCourseId]);
+
+  useEffect(() => {
+    if (!selectedCourseId || propLessonId || searchParams.get('lessonId')) return;
+    getLessonsByCourse(selectedCourseId)
+      .then((res) => {
+        const list = Array.isArray(res.data) ? res.data : (res.data.lessons || []);
+        setLessons(list);
+        if (list.length > 0) setSelectedLessonId(list[0]._id);
+      })
+      .catch(() => setLessons([]));
+  }, [selectedCourseId, propLessonId, searchParams]);
 
   const generateQuiz = async () => {
+    if (!selectedLessonId) {
+      setError('Please select an enrolled course lesson first.');
+      return;
+    }
     try {
       setLoading(true);
       setError('');
       const response = await api.post('/api/ai/generate-quiz', {
-        lessonId,
-        courseId,
+        lessonId: selectedLessonId,
+        courseId: selectedCourseId,
       });
       setQuiz(response.data.quiz);
       setAnswers({});
       setSubmitted(false);
+      setQuizResult(null);
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to generate quiz');
     } finally {
@@ -32,19 +71,23 @@ export const AIQuizPage = ({ lessonId, courseId }) => {
   };
 
   const handleAnswer = (questionId, answer) => {
-    setAnswers({ ...answers, [questionId]: answer });
+    setAnswers((prev) => ({ ...prev, [questionId]: answer }));
   };
 
   const submitQuiz = async () => {
     try {
+      setSubmitting(true);
       const response = await api.post('/api/ai/submit-quiz', {
-        lessonId,
+        lessonId: selectedLessonId,
         answers,
       });
       setScore(response.data.score);
+      setQuizResult(response.data);
       setSubmitted(true);
     } catch (err) {
-      alert('Failed to submit quiz');
+      alert(err.response?.data?.message || 'Failed to submit quiz');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -66,9 +109,32 @@ export const AIQuizPage = ({ lessonId, courseId }) => {
                 Test your knowledge with an AI-generated quiz based on this lesson
               </p>
 
+              {!propLessonId && !searchParams.get('lessonId') && courses.length > 0 && (
+                <div className="max-w-md mx-auto mb-6 space-y-3 text-left">
+                  <select
+                    value={selectedCourseId}
+                    onChange={(e) => setSelectedCourseId(e.target.value)}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-white text-sm"
+                  >
+                    {courses.map((c) => (
+                      <option key={c._id} value={c._id}>{c.title}</option>
+                    ))}
+                  </select>
+                  <select
+                    value={selectedLessonId}
+                    onChange={(e) => setSelectedLessonId(e.target.value)}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-white text-sm"
+                  >
+                    {lessons.map((l) => (
+                      <option key={l._id} value={l._id}>{l.title}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               <Button
                 onClick={generateQuiz}
-                disabled={loading}
+                disabled={loading || !selectedLessonId}
                 size="lg"
               >
                 {loading ? (
@@ -93,13 +159,13 @@ export const AIQuizPage = ({ lessonId, courseId }) => {
   if (submitted && score !== null) {
     return (
       <div className="min-h-screen bg-gray-50 py-8">
-        <div className="max-w-4xl mx-auto px-4">
+        <div className="max-w-4xl mx-auto px-4 space-y-6">
           <Card className="text-center">
             <CardContent className="p-12">
               {score >= 70 ? (
                 <>
                   <CheckCircle className="w-20 h-20 text-green-600 mx-auto mb-4" />
-                  <h2 className="text-3xl font-bold mb-2">Great Job! 🎉</h2>
+                  <h2 className="text-3xl font-bold mb-2">Great Job!</h2>
                 </>
               ) : (
                 <>
@@ -110,7 +176,7 @@ export const AIQuizPage = ({ lessonId, courseId }) => {
 
               <p className="text-5xl font-bold text-blue-600 mb-4">{score}%</p>
               <p className="text-gray-600 mb-6">
-                You answered {Object.keys(answers).length} out of {quiz.questions.length} questions correctly
+                You answered {quizResult?.correctCount ?? 0} out of {quizResult?.totalQuestions ?? quiz.questions.length} questions correctly
               </p>
 
               <Button
@@ -127,6 +193,34 @@ export const AIQuizPage = ({ lessonId, courseId }) => {
               </Button>
             </CardContent>
           </Card>
+
+          {quizResult?.results?.length > 0 && (
+            <div className="space-y-3">
+              {quiz.questions.map((q, idx) => {
+                const resItem = quizResult.results.find((r) => r.questionId === q._id);
+                return (
+                  <Card key={q._id}>
+                    <CardContent className="p-4">
+                      <div className="flex items-start justify-between gap-4">
+                        <p className="font-semibold">{idx + 1}. {q.text}</p>
+                        <Badge variant={resItem?.isCorrect ? 'secondary' : 'destructive'}>
+                          {resItem?.isCorrect ? 'Correct' : 'Incorrect'}
+                        </Badge>
+                      </div>
+                      {resItem?.correctAnswer !== undefined && (
+                        <p className="text-sm text-gray-700 mt-2">
+                          Correct answer: <span className="font-medium">{String(resItem.correctAnswer)}</span>
+                        </p>
+                      )}
+                      {resItem?.explanation && (
+                        <p className="text-sm text-gray-600 mt-1">{resItem.explanation}</p>
+                      )}
+                    </CardContent>
+                  </Card>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
     );
@@ -215,10 +309,10 @@ export const AIQuizPage = ({ lessonId, courseId }) => {
         <div className="flex gap-4 mt-8">
           <Button
             onClick={submitQuiz}
-            disabled={Object.keys(answers).length === 0}
+            disabled={submitting || Object.keys(answers).length === 0}
             className="flex-1"
           >
-            Submit Quiz
+            {submitting ? 'Grading...' : 'Submit Quiz'}
           </Button>
           <Button
             variant="outline"

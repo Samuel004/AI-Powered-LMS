@@ -2,20 +2,33 @@ import mongoose from "mongoose";
 
 const aiContentSchema = new mongoose.Schema({
   course: { type: mongoose.Schema.Types.ObjectId, ref: "Course" },
-  lesson: { type: mongoose.Schema.Types.ObjectId, ref: "Lesson" },
+  lesson: { type: mongoose.Schema.Types.ObjectId, ref: "Lesson", index: true },
   generatedNotes: String,
   quiz: [
     {
+      _id: String,
+      text: String,
       question: String,
+      type: { type: String, default: "multiple-choice" },
       options: [String],
-      answer: String
+      correctAnswer: mongoose.Schema.Types.Mixed,
+      answer: String,
+      explanation: String,
+      keywords: [String]
     }
   ],
   summary: String,
-  flashCards: String,
-  createdAt: { type: Date, default: Date.now }
+  flashCards: [
+    {
+      _id: String,
+      question: String,
+      answer: String
+    }
+  ],
+  createdAt: { type: Date, default: Date.now },
+  updatedAt: { type: Date, default: Date.now }
 });
 
-const AiContent = mongoose.model("AiContent",aiContentSchema);
+const AiContent = mongoose.model("AiContent", aiContentSchema);
 
 export default AiContent;

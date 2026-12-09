@@ -2,20 +2,21 @@ import User from "../models/User.model.js";
 import Course from "../models/Course.model.js";
 import Enrollment from "../models/Enrollment.model.js";
 import Payment from "../models/Payment.model.js";
+import Lesson from "../models/Lesson.model.js";
+import { escapeRegex, isValidObjectId, parsePagination, toObjectId } from "../lib/validators.js";
 
 // Get admin dashboard stats
 export const getDashboardStats = async (req, res) => {
   try {
-    // Total counts
     const totalUsers = await User.countDocuments();
     const totalCourses = await Course.countDocuments();
+    const pendingCourses = await Course.countDocuments({ isApproved: false });
     const totalEnrollments = await Enrollment.countDocuments();
     const totalRevenue = await Payment.aggregate([
       { $match: { status: "completed" } },
       { $group: { _id: null, total: { $sum: "$amount" } } }
     ]);
 
-    // User breakdown
     const userStats = await User.aggregate([
       {
         $group: {
@@ -25,7 +26,6 @@ export const getDashboardStats = async (req, res) => {
       }
     ]);
 
-    // Course stats
     const courseStats = await Course.aggregate([
       {
         $lookup: {
@@ -44,22 +44,28 @@ export const getDashboardStats = async (req, res) => {
       }
     ]);
 
-    // Recent activity
     const recentEnrollments = await Enrollment.find()
-      .populate("student", "username email")
+      .populate("student", "name email")
       .populate("course", "title")
       .sort({ enrolledAt: -1 })
       .limit(5);
+
+    const recentUsers = await User.find()
+      .select("-password")
+      .sort({ createdAt: -1 })
+      .limit(10);
 
     return res.status(200).json({
       stats: {
         totalUsers,
         totalCourses,
+        pendingCourses,
         totalEnrollments,
-        totalRevenue: totalRevenue[0]?.total || 0,
+        totalRevenue: Math.round(((totalRevenue[0]?.total || 0) / 100) * 100) / 100,
         userBreakdown: userStats,
         courseStats: courseStats[0] || {}
       },
+      recentUsers,
       recentActivity: {
         recentEnrollments
       }
@@ -72,16 +78,17 @@ export const getDashboardStats = async (req, res) => {
 // Get all users with filtering
 export const getAllUsers = async (req, res) => {
   try {
-    const { role, search, page = 1, limit = 20 } = req.query;
-
-    const skip = (page - 1) * limit;
+    const { role, search } = req.query;
+    const { page, limit, skip } = parsePagination(req.query, 20, 100);
     const filter = {};
 
-    if (role) filter.role = role;
-    if (search) {
+    if (typeof role === "string" && role.trim()) filter.role = role.trim();
+    if (typeof search === "string" && search.trim()) {
+      const safeSearch = escapeRegex(search.trim());
       filter.$or = [
-        { username: { $regex: search, $options: "i" } },
-        { email: { $regex: search, $options: "i" } }
+        { name: { $regex: safeSearch, $options: "i" } },
+        { username: { $regex: safeSearch, $options: "i" } },
+        { email: { $regex: safeSearch, $options: "i" } }
       ];
     }
 
@@ -89,15 +96,15 @@ export const getAllUsers = async (req, res) => {
       .select("-password")
       .sort({ createdAt: -1 })
       .skip(skip)
-      .limit(parseInt(limit));
+      .limit(limit);
 
     const total = await User.countDocuments(filter);
 
     return res.status(200).json({
       users,
       pagination: {
-        page: parseInt(page),
-        limit: parseInt(limit),
+        page,
+        limit,
         total,
         pages: Math.ceil(total / limit)
       }
@@ -111,9 +118,12 @@ export const getAllUsers = async (req, res) => {
 export const manageUser = async (req, res) => {
   try {
     const { userId } = req.params;
-    const { action, newRole } = req.body;
+    if (!isValidObjectId(userId)) {
+      return res.status(400).json({ message: "Invalid user ID" });
+    }
+    const { action, newRole } = req.body || {};
 
-    const user = await User.findById(userId);
+    const user = await User.findById(userId).select("-password");
     if (!user) {
       return res.status(404).json({ message: "User not found" });
     }
@@ -133,7 +143,10 @@ export const manageUser = async (req, res) => {
         }
         break;
       case "delete":
-        await User.deleteOne({ _id: userId });
+        await Promise.all([
+          Enrollment.deleteMany({ student: userId }),
+          User.deleteOne({ _id: userId })
+        ]);
         return res.status(200).json({ message: "User deleted" });
       default:
         return res.status(400).json({ message: "Invalid action" });
@@ -149,30 +162,35 @@ export const manageUser = async (req, res) => {
 // Get all courses with stats
 export const getAllCourses = async (req, res) => {
   try {
-    const { page = 1, limit = 20, status } = req.query;
-
-    const skip = (page - 1) * limit;
-    const filter = status ? { status } : {};
+    const { status } = req.query;
+    const { page, limit, skip } = parsePagination(req.query, 20, 100);
+    const filter = {};
+    if (status === "approved") filter.isApproved = true;
+    else if (status === "pending") filter.isApproved = false;
+    else if (status === "suspended") filter.isSuspended = true;
 
     const courses = await Course.find(filter)
-      .populate("instructor", "username email")
+      .populate("instructor", "name email")
       .sort({ createdAt: -1 })
       .skip(skip)
-      .limit(parseInt(limit));
+      .limit(limit);
 
-    // Add enrollment count for each course
     const coursesWithStats = await Promise.all(
       courses.map(async (course) => {
-        const enrollmentCount = await Enrollment.countDocuments({ course: course._id });
-        const revenue = await Payment.aggregate([
-          { $match: { course: course._id, status: "completed" } },
-          { $group: { _id: null, total: { $sum: "$amount" } } }
+        const [enrollmentCount, lessonCount, revenue] = await Promise.all([
+          Enrollment.countDocuments({ course: course._id }),
+          Lesson.countDocuments({ course: course._id }),
+          Payment.aggregate([
+            { $match: { course: course._id, status: "completed" } },
+            { $group: { _id: null, total: { $sum: "$amount" } } }
+          ])
         ]);
 
         return {
           ...course.toObject(),
           enrollmentCount,
-          revenue: revenue[0]?.total || 0
+          lessonCount,
+          revenue: Math.round(((revenue[0]?.total || 0) / 100) * 100) / 100
         };
       })
     );
@@ -182,8 +200,8 @@ export const getAllCourses = async (req, res) => {
     return res.status(200).json({
       courses: coursesWithStats,
       pagination: {
-        page: parseInt(page),
-        limit: parseInt(limit),
+        page,
+        limit,
         total,
         pages: Math.ceil(total / limit)
       }
@@ -197,7 +215,10 @@ export const getAllCourses = async (req, res) => {
 export const manageCourse = async (req, res) => {
   try {
     const { courseId } = req.params;
-    const { action } = req.body;
+    if (!isValidObjectId(courseId)) {
+      return res.status(400).json({ message: "Invalid course ID" });
+    }
+    const { action } = req.body || {};
 
     const course = await Course.findById(courseId);
     if (!course) {
@@ -232,8 +253,11 @@ export const manageCourse = async (req, res) => {
 export const verifyInstructor = async (req, res) => {
   try {
     const { userId } = req.params;
+    if (!isValidObjectId(userId)) {
+      return res.status(400).json({ message: "Invalid user ID" });
+    }
 
-    const user = await User.findById(userId);
+    const user = await User.findById(userId).select("-password");
     if (!user || user.role !== "instructor") {
       return res.status(404).json({ message: "Instructor not found" });
     }
@@ -250,42 +274,34 @@ export const verifyInstructor = async (req, res) => {
 // Get pending verifications
 export const getPendingVerifications = async (req, res) => {
   try {
-    const { type, page = 1, limit = 20 } = req.query;
-
-    const skip = (page - 1) * limit;
-
-    let query = {};
-    if (type === "instructors") {
-      query = { role: "instructor", isVerified: false };
-    } else if (type === "courses") {
-      query = { isApproved: false };
-    }
+    const { type = "instructors" } = req.query;
+    const { page, limit, skip } = parsePagination(req.query, 20, 100);
 
     let results, total;
 
     if (type === "courses") {
+      const query = { isApproved: false };
       results = await Course.find(query)
-        .populate("instructor", "username email")
+        .populate("instructor", "name email")
         .sort({ createdAt: 1 })
         .skip(skip)
-        .limit(parseInt(limit));
-
+        .limit(limit);
       total = await Course.countDocuments(query);
     } else {
+      const query = { role: "instructor", isVerified: false };
       results = await User.find(query)
         .select("-password")
         .sort({ createdAt: 1 })
         .skip(skip)
-        .limit(parseInt(limit));
-
+        .limit(limit);
       total = await User.countDocuments(query);
     }
 
     return res.status(200).json({
       pending: results,
       pagination: {
-        page: parseInt(page),
-        limit: parseInt(limit),
+        page,
+        limit,
         total,
         pages: Math.ceil(total / limit)
       }
@@ -301,26 +317,21 @@ export const getEnrollmentAnalytics = async (req, res) => {
     const { courseId, instructorId } = req.query;
 
     const filter = {};
-    if (courseId) filter.course = courseId;
+    if (courseId) {
+      if (!isValidObjectId(courseId)) {
+        return res.status(400).json({ message: "Invalid course ID" });
+      }
+      filter.course = toObjectId(courseId);
+    } else if (instructorId) {
+      if (!isValidObjectId(instructorId)) {
+        return res.status(400).json({ message: "Invalid instructor ID" });
+      }
+      const instructorCourses = await Course.find({ instructor: instructorId }).select("_id");
+      filter.course = { $in: instructorCourses.map((c) => c._id) };
+    }
 
-    let aggregation = [
+    const aggregation = [
       { $match: filter },
-      {
-        $lookup: {
-          from: "users",
-          localField: "student",
-          foreignField: "_id",
-          as: "studentInfo"
-        }
-      },
-      {
-        $lookup: {
-          from: "courses",
-          localField: "course",
-          foreignField: "_id",
-          as: "courseInfo"
-        }
-      },
       {
         $group: {
           _id: "$course",
@@ -332,6 +343,14 @@ export const getEnrollmentAnalytics = async (req, res) => {
           completedStudents: {
             $sum: { $cond: [{ $eq: ["$progress", 100] }, 1, 0] }
           }
+        }
+      },
+      {
+        $lookup: {
+          from: "courses",
+          localField: "_id",
+          foreignField: "_id",
+          as: "courseInfo"
         }
       }
     ];

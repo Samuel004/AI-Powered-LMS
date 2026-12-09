@@ -1,13 +1,17 @@
 import Notification from "../models/Notification.model.js";
+import { isValidObjectId, parsePagination, toObjectId } from "../lib/validators.js";
 
 // Get user notifications
 export const getUserNotifications = async (req, res) => {
   try {
     const userId = req.user.userId;
-    const { unreadOnly = false, page = 1, limit = 20 } = req.query;
+    const { unreadOnly = false } = req.query;
+    const { page, limit, skip } = parsePagination(req.query, 20, 100);
 
-    const skip = (page - 1) * limit;
-    const filter = { recipient: userId };
+    const filter = {
+      recipient: userId,
+      $or: [{ expiresAt: { $exists: false } }, { expiresAt: null }, { expiresAt: { $gt: new Date() } }]
+    };
 
     if (unreadOnly === "true") {
       filter.isRead = false;
@@ -18,7 +22,7 @@ export const getUserNotifications = async (req, res) => {
       .populate("relatedCourse", "title")
       .sort({ createdAt: -1 })
       .skip(skip)
-      .limit(parseInt(limit));
+      .limit(limit);
 
     const total = await Notification.countDocuments(filter);
 
@@ -26,8 +30,8 @@ export const getUserNotifications = async (req, res) => {
       notifications,
       unreadCount: await Notification.countDocuments({ recipient: userId, isRead: false }),
       pagination: {
-        page: parseInt(page),
-        limit: parseInt(limit),
+        page,
+        limit,
         total,
         pages: Math.ceil(total / limit)
       }
@@ -41,6 +45,9 @@ export const getUserNotifications = async (req, res) => {
 export const markAsRead = async (req, res) => {
   try {
     const { notificationId } = req.params;
+    if (!isValidObjectId(notificationId)) {
+      return res.status(400).json({ message: "Invalid notification ID" });
+    }
     const userId = req.user.userId;
 
     const notification = await Notification.findById(notificationId);
@@ -48,7 +55,6 @@ export const markAsRead = async (req, res) => {
       return res.status(404).json({ message: "Notification not found" });
     }
 
-    // Verify ownership
     if (notification.recipient.toString() !== userId.toString()) {
       return res.status(403).json({ message: "Access denied" });
     }
@@ -161,7 +167,7 @@ export const getNotificationStats = async (req, res) => {
     const userId = req.user.userId;
 
     const stats = await Notification.aggregate([
-      { $match: { recipient: userId } },
+      { $match: { recipient: toObjectId(userId) } },
       {
         $group: {
           _id: "$type",

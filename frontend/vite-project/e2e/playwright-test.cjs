@@ -1,5 +1,6 @@
-﻿const { chromium } = require('playwright');
+const { chromium } = require('playwright');
 const fs = require('fs');
+const path = require('path');
 
 (async () => {
   const logs = [];
@@ -13,6 +14,7 @@ const fs = require('fs');
 
   page.on('pageerror', (err) => {
     logs.push({ type: 'pageerror', text: err.message });
+    process.exitCode = 1;
   });
 
   page.on('response', async (response) => {
@@ -23,17 +25,20 @@ const fs = require('fs');
         let body = '';
         try {
           body = await response.text();
-        } catch (e) {
+        } catch {
           body = '<unreadable>';
         }
         logs.push({ type: 'response', url, status, body });
+        if (status >= 400) {
+          process.exitCode = 1;
+        }
       }
     } catch (e) {
       logs.push({ type: 'error', text: 'response handler error: ' + e.message });
     }
   });
 
-  const outPath = 'c:\\Users\\Admin\\Desktop\\Code\\New folder\\LMS\\frontend\\vite-project\\e2e\\playwright-result.json';
+  const outPath = path.join(__dirname, 'playwright-result.json');
 
   try {
     const BASE = 'http://localhost:5173';
@@ -188,22 +193,16 @@ const fs = require('fs');
       logs.push({ type: 'warn', text: 'No courseId available for AI Tutor' });
     }
 
-    const out = {
-      timestamp: new Date().toISOString(),
-      logs,
-    };
-    const outPath = 'c:\\Users\\Admin\\Desktop\\Code\\New folder\\LMS\\frontend\\vite-project\\e2e\\playwright-result.json';
-    fs.writeFileSync(outPath, JSON.stringify(out, null, 2));
     console.log('E2E test finished, logs saved to e2e/playwright-result.json');
   } catch (err) {
     console.error('E2E error', err);
     logs.push({ type: 'error', text: err.message });
+    process.exitCode = 1;
   } finally {
     const out = {
       timestamp: new Date().toISOString(),
       logs,
     };
-    const outPath = 'c:\\Users\\Admin\\Desktop\\Code\\New folder\\LMS\\frontend\\vite-project\\e2e\\playwright-result.json';
     fs.writeFileSync(outPath, JSON.stringify(out, null, 2));
     await browser.close();
   }

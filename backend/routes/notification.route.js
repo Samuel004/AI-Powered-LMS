@@ -14,11 +14,11 @@ const router = express.Router();
 // Get user notifications
 router.get("/", protectRoute, getUserNotifications);
 
+// Mark all as read (must be registered before /:notificationId/read)
+router.put("/all/read", protectRoute, markAllAsRead);
+
 // Mark notification as read
 router.put("/:notificationId/read", protectRoute, markAsRead);
-
-// Mark all as read
-router.put("/all/read", protectRoute, markAllAsRead);
 
 // Delete notification
 router.delete("/:notificationId", protectRoute, deleteNotification);

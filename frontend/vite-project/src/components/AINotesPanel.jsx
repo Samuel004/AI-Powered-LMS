@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/Card';
 import { Button } from '../components/Button';
 import { Badge } from '../components/Badge';
@@ -9,6 +9,21 @@ export const AINotesPanel = ({ lessonId, courseId }) => {
   const [notes, setNotes] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!lessonId) return;
+    let cancelled = false;
+    api.get(`/api/ai/content/${lessonId}`)
+      .then((res) => {
+        if (!cancelled && res.data?.notes) {
+          setNotes(res.data.notes);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [lessonId]);
 
   const generateNotes = async () => {
     try {
@@ -29,14 +44,15 @@ export const AINotesPanel = ({ lessonId, courseId }) => {
   const downloadNotes = () => {
     if (!notes) return;
     const element = document.createElement('a');
-    const file = new Blob([notes.summary + '\n\n' + notes.keyPoints.join('\n')], {
-      type: 'text/plain',
-    });
-    element.href = URL.createObjectURL(file);
+    const content = [notes.summary || '', ...(notes.keyPoints || [])].filter(Boolean).join('\n\n');
+    const file = new Blob([content], { type: 'text/plain' });
+    const url = URL.createObjectURL(file);
+    element.href = url;
     element.download = `notes-${lessonId}.txt`;
     document.body.appendChild(element);
     element.click();
     document.body.removeChild(element);
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -79,21 +95,23 @@ export const AINotesPanel = ({ lessonId, courseId }) => {
           ) : (
             <div className="space-y-4">
               <div>
-                <h3 className="font-semibold mb-2">Summary</h3>
-                <p className="text-sm text-gray-700 leading-relaxed">{notes.summary}</p>
+                <h3 className="font-semibold mb-2">Study Notes</h3>
+                <div className="text-sm text-gray-700 leading-relaxed whitespace-pre-wrap">{notes.summary}</div>
               </div>
 
-              <div>
-                <h3 className="font-semibold mb-2">Key Points</h3>
-                <ul className="space-y-2">
-                  {notes.keyPoints?.map((point, idx) => (
-                    <li key={idx} className="text-sm text-gray-700 flex gap-2">
-                      <span className="text-purple-600 font-bold">•</span>
-                      {point}
-                    </li>
-                  ))}
-                </ul>
-              </div>
+              {notes.keyPoints?.length > 0 && (
+                <div>
+                  <h3 className="font-semibold mb-2">Key Points</h3>
+                  <ul className="space-y-2">
+                    {notes.keyPoints.map((point, idx) => (
+                      <li key={idx} className="text-sm text-gray-700 flex gap-2">
+                        <span className="text-purple-600 font-bold">•</span>
+                        {point}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
               {notes.revisionNotes && (
                 <div>

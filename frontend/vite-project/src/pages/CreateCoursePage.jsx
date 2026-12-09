@@ -1,9 +1,9 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Card, CardContent, CardHeader, CardTitle } from '../components/Card';
+import { Card, CardContent } from '../components/Card';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import { Label } from '../components/Label';
@@ -27,7 +27,6 @@ export const CreateCoursePage = () => {
     register,
     handleSubmit,
     formState: { errors },
-    reset,
   } = useForm({
     resolver: zodResolver(courseSchema),
     defaultValues: {
@@ -50,8 +49,9 @@ export const CreateCoursePage = () => {
         price: data.price,
       });
 
+      const createdCourse = response.data.course || response.data;
       alert('Course created successfully!');
-      navigate(`/instructor/course/${response.data.course._id}/lessons`);
+      navigate(`/instructor/course/${createdCourse._id}/lessons`);
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to create course');
     } finally {

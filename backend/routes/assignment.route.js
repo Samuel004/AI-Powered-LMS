@@ -21,13 +21,13 @@ router.post("/:courseId/:lessonId/create", protectRoute, isInstructor, createAss
 router.put("/:assignmentId/update", protectRoute, isInstructor, updateAssignment);
 router.delete("/:assignmentId", protectRoute, isInstructor, deleteAssignment);
 
-// Get assignments
-router.get("/:courseId", getCourseAssignments);
-router.get("/details/:assignmentId", getAssignmentDetails);
+// Get assignments (authenticated)
+router.get("/student/submissions", protectRoute, getStudentSubmissions);
+router.get("/details/:assignmentId", protectRoute, getAssignmentDetails);
+router.get("/:courseId", protectRoute, getCourseAssignments);
 
 // Student submissions
 router.post("/:assignmentId/submit", protectRoute, submitAssignment);
-router.get("/student/submissions", protectRoute, getStudentSubmissions);
 
 // Instructor: View submissions and grade
 router.get("/:assignmentId/submissions", protectRoute, isInstructor, getSubmissions);

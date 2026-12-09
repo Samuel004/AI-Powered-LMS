@@ -1,10 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/Card';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import { Label } from '../components/Label';
-import { Trash2, Plus, Edit, GripVertical } from 'lucide-react';
+import { Trash2, Plus, Edit, ArrowUp, ArrowDown } from 'lucide-react';
 import api from '../api/client';
 
 export const ManageLessonsPage = () => {
@@ -15,18 +15,20 @@ export const ManageLessonsPage = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [showForm, setShowForm] = useState(false);
+  const [editingLessonId, setEditingLessonId] = useState(null);
   const [formData, setFormData] = useState({ title: '', duration: 30, videoUrl: '' });
 
   useEffect(() => {
     const fetchData = async () => {
       try {
         const courseRes = await api.get(`/api/courses/${courseId}`);
-        setCourse(courseRes.data.course);
+        setCourse(courseRes.data.course || courseRes.data);
 
-        const lessonsRes = await api.get(`/api/lessons/${courseId}`);
-        setLessons(lessonsRes.data.lessons || []);
+        const lessonsRes = await api.get(`/api/courses/${courseId}/lessons`);
+        const list = Array.isArray(lessonsRes.data) ? lessonsRes.data : (lessonsRes.data.lessons || []);
+        setLessons(list);
       } catch (err) {
-        setError('Failed to load data');
+        setError(err.response?.data?.message || 'Failed to load data');
       } finally {
         setLoading(false);
       }
@@ -35,27 +37,52 @@ export const ManageLessonsPage = () => {
     fetchData();
   }, [courseId]);
 
-  const handleAddLesson = async () => {
+  const resetForm = () => {
+    setFormData({ title: '', duration: 30, videoUrl: '' });
+    setEditingLessonId(null);
+    setShowForm(false);
+  };
+
+  const handleSaveLesson = async () => {
     if (!formData.title.trim()) {
       alert('Please enter lesson title');
       return;
     }
 
-    try {
-      const response = await api.post(`/api/lessons`, {
-        title: formData.title,
-        duration: parseInt(formData.duration),
-        videoUrl: formData.videoUrl,
-        course: courseId,
-        order: lessons.length + 1,
-      });
+    const parsedDuration = parseInt(formData.duration, 10);
+    const payload = {
+      title: formData.title.trim(),
+      duration: Number.isFinite(parsedDuration) && parsedDuration >= 0 ? parsedDuration : 0,
+      videoUrl: formData.videoUrl.trim(),
+    };
 
-      setLessons([...lessons, response.data.lesson]);
-      setFormData({ title: '', duration: 30, videoUrl: '' });
-      setShowForm(false);
+    try {
+      if (editingLessonId) {
+        const response = await api.put(`/api/lessons/${editingLessonId}`, payload);
+        const updated = response.data.lesson || response.data;
+        setLessons((prev) => prev.map((l) => (l._id === editingLessonId ? updated : l)));
+      } else {
+        const response = await api.post(`/api/courses/${courseId}/lessons`, {
+          ...payload,
+          order: lessons.length + 1,
+        });
+        const created = response.data.lesson || response.data;
+        setLessons((prev) => [...prev, created]);
+      }
+      resetForm();
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to add lesson');
+      alert(err.response?.data?.message || 'Failed to save lesson');
     }
+  };
+
+  const handleStartEdit = (lesson) => {
+    setEditingLessonId(lesson._id);
+    setFormData({
+      title: lesson.title || '',
+      duration: lesson.duration ?? 30,
+      videoUrl: lesson.videoUrl || '',
+    });
+    setShowForm(true);
   };
 
   const handleDeleteLesson = async (lessonId) => {
@@ -63,24 +90,28 @@ export const ManageLessonsPage = () => {
 
     try {
       await api.delete(`/api/lessons/${lessonId}`);
-      setLessons(lessons.filter((l) => l._id !== lessonId));
+      setLessons((prev) => prev.filter((l) => l._id !== lessonId));
     } catch (err) {
-      alert('Failed to delete lesson');
+      alert(err.response?.data?.message || 'Failed to delete lesson');
     }
   };
 
-  const handleReorderLesson = async (lessonId, newOrder) => {
-    if (newOrder < 1 || newOrder > lessons.length) return;
+  const handleMoveLesson = async (index, direction) => {
+    const targetIndex = index + direction;
+    if (targetIndex < 0 || targetIndex >= lessons.length) return;
+
+    const updated = [...lessons];
+    const [moved] = updated.splice(index, 1);
+    updated.splice(targetIndex, 0, moved);
 
     try {
-      await api.put(`/api/lessons/${lessonId}`, { order: newOrder });
-      const updated = [...lessons];
-      const oldIndex = updated.findIndex((l) => l._id === lessonId);
-      const [lesson] = updated.splice(oldIndex, 1);
-      updated.splice(newOrder - 1, 0, lesson);
-      setLessons(updated);
+      await Promise.all([
+        api.put(`/api/lessons/${updated[index]._id}`, { order: index + 1 }),
+        api.put(`/api/lessons/${updated[targetIndex]._id}`, { order: targetIndex + 1 }),
+      ]);
+      setLessons(updated.map((l, idx) => ({ ...l, order: idx + 1 })));
     } catch (err) {
-      alert('Failed to reorder lesson');
+      alert(err.response?.data?.message || 'Failed to reorder lesson');
     }
   };
 
@@ -98,7 +129,7 @@ export const ManageLessonsPage = () => {
               <h1 className="text-3xl font-bold">{course?.title}</h1>
               <p className="text-gray-600 mt-2">Manage course lessons</p>
             </div>
-            <div className="space-y-2">
+            <div className="flex gap-2">
               <Button
                 variant="outline"
                 onClick={() => navigate(`/instructor/course/${courseId}/edit`)}
@@ -116,15 +147,22 @@ export const ManageLessonsPage = () => {
           </div>
         )}
 
-        {/* Add Lesson Form */}
+        {/* Add / Edit Lesson Form */}
         {!showForm ? (
-          <Button onClick={() => setShowForm(true)} className="mb-6 w-full">
+          <Button
+            onClick={() => {
+              setEditingLessonId(null);
+              setFormData({ title: '', duration: 30, videoUrl: '' });
+              setShowForm(true);
+            }}
+            className="mb-6 w-full"
+          >
             <Plus className="w-4 h-4 mr-2" /> Add New Lesson
           </Button>
         ) : (
           <Card className="mb-6">
             <CardHeader>
-              <CardTitle>Add Lesson</CardTitle>
+              <CardTitle>{editingLessonId ? 'Edit Lesson' : 'Add Lesson'}</CardTitle>
             </CardHeader>
             <CardContent>
               <div className="space-y-4">
@@ -166,15 +204,12 @@ export const ManageLessonsPage = () => {
                 </div>
 
                 <div className="flex gap-2">
-                  <Button onClick={handleAddLesson} className="flex-1">
-                    Add Lesson
+                  <Button onClick={handleSaveLesson} className="flex-1">
+                    {editingLessonId ? 'Save Changes' : 'Add Lesson'}
                   </Button>
                   <Button
                     variant="outline"
-                    onClick={() => {
-                      setShowForm(false);
-                      setFormData({ title: '', duration: 30, videoUrl: '' });
-                    }}
+                    onClick={resetForm}
                     className="flex-1"
                   >
                     Cancel
@@ -192,14 +227,23 @@ export const ManageLessonsPage = () => {
               <Card key={lesson._id} className="hover:shadow-md transition-shadow">
                 <CardContent className="p-4">
                   <div className="flex items-center gap-4">
-                    {/* Drag Handle */}
+                    {/* Move Controls */}
                     <div className="flex flex-col gap-1">
                       <button
-                        onClick={() => handleReorderLesson(lesson._id, index)}
+                        onClick={() => handleMoveLesson(index, -1)}
                         disabled={index === 0}
-                        className="p-1 hover:bg-gray-200 disabled:opacity-50 rounded"
+                        className="p-1 hover:bg-gray-200 disabled:opacity-30 rounded"
+                        title="Move up"
                       >
-                        <GripVertical className="w-4 h-4 text-gray-400" />
+                        <ArrowUp className="w-4 h-4 text-gray-500" />
+                      </button>
+                      <button
+                        onClick={() => handleMoveLesson(index, 1)}
+                        disabled={index === lessons.length - 1}
+                        className="p-1 hover:bg-gray-200 disabled:opacity-30 rounded"
+                        title="Move down"
+                      >
+                        <ArrowDown className="w-4 h-4 text-gray-500" />
                       </button>
                     </div>
 
@@ -208,7 +252,7 @@ export const ManageLessonsPage = () => {
                       <h3 className="font-semibold">
                         Lesson {index + 1}: {lesson.title}
                       </h3>
-                      <p className="text-sm text-gray-600">{lesson.duration} minutes</p>
+                      <p className="text-sm text-gray-600">{lesson.duration || 0} minutes</p>
                     </div>
 
                     {/* Actions */}
@@ -216,10 +260,7 @@ export const ManageLessonsPage = () => {
                       <Button
                         variant="outline"
                         size="sm"
-                        onClick={() => {
-                          // Navigate to edit lesson (if endpoint exists)
-                          alert('Edit lesson not yet implemented');
-                        }}
+                        onClick={() => handleStartEdit(lesson)}
                       >
                         <Edit className="w-4 h-4" />
                       </Button>
@@ -257,7 +298,7 @@ export const ManageLessonsPage = () => {
                 <div>
                   <p className="text-sm text-gray-600">Total Duration</p>
                   <p className="text-2xl font-bold">
-                    {lessons.reduce((sum, l) => sum + l.duration, 0)} min
+                    {lessons.reduce((sum, l) => sum + (l.duration || 0), 0)} min
                   </p>
                 </div>
               </div>

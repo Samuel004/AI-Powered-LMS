@@ -1,35 +1,49 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { getCourseById, enrollCourse, getEnrolledCourses, getLessonsByCourse, createCheckoutSession } from '../api/endpoints';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/Card';
+import {
+  getCourseById,
+  enrollCourse,
+  getEnrolledCourses,
+  getLessonsByCourse,
+  createCheckoutSession,
+  verifyCheckoutSession
+} from '../api/endpoints';
+import { useAuth } from '../context/AuthContext';
+import { Card, CardContent } from '../components/Card';
 import { Badge } from '../components/Badge';
 import { Button } from '../components/Button';
-import { Progress } from '../components/Progress';
 import { ChevronRight, Lock, Play } from 'lucide-react';
 
 export const CourseDetailsPage = () => {
   const { courseId } = useParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [course, setCourse] = useState(null);
   const [lessons, setLessons] = useState([]);
   const [isEnrolled, setIsEnrolled] = useState(false);
   const [loading, setLoading] = useState(true);
   const [enrolling, setEnrolling] = useState(false);
+  const [statusMessage, setStatusMessage] = useState('');
 
-  useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const courseRes = await getCourseById(courseId);
-        const courseData = courseRes.data.course || courseRes.data;
-        setCourse(courseData);
+  const fetchData = useCallback(async () => {
+    try {
+      const courseRes = await getCourseById(courseId);
+      const courseData = courseRes.data.course || courseRes.data;
+      setCourse(courseData);
 
-        // Check if enrolled
-        const enrolledRes = await getEnrolledCourses();
-        const enrolled =
-          enrolledRes.data.enrollments?.some((e) => e.course?._id === courseId) ||
-          enrolledRes.data.courses?.some((e) => e.course?._id === courseId) ||
-          enrolledRes.data.courses?.some((course) => course._id === courseId);
-        setIsEnrolled(!!enrolled);
+      if (user) {
+        const isInstructorOwner = courseData.instructor?._id === user._id || courseData.instructor === user._id;
+        let enrolled = isInstructorOwner;
+
+        if (!enrolled && user.role === 'student') {
+          const enrolledRes = await getEnrolledCourses();
+          enrolled = Boolean(
+            enrolledRes.data.enrollments?.some((e) => e.course?._id === courseId) ||
+            enrolledRes.data.courses?.some((e) => e.course?._id === courseId) ||
+            enrolledRes.data.courses?.some((c) => c._id === courseId)
+          );
+        }
+        setIsEnrolled(enrolled);
 
         if (enrolled) {
           try {
@@ -37,24 +51,59 @@ export const CourseDetailsPage = () => {
             setLessons(Array.isArray(lessonsRes.data) ? lessonsRes.data : lessonsRes.data?.lessons || []);
           } catch (lessonsError) {
             if (lessonsError.response?.status === 403) {
-              console.warn('Protected course lessons are not available until enrollment.');
               setLessons([]);
             } else {
               console.error('Failed to fetch lessons:', lessonsError);
             }
           }
         }
-      } catch (error) {
-        console.error('Failed to fetch course:', error);
-      } finally {
-        setLoading(false);
+      } else {
+        setIsEnrolled(false);
+        setLessons([]);
       }
+    } catch (error) {
+      console.error('Failed to fetch course:', error);
+    } finally {
+      setLoading(false);
+    }
+  }, [courseId, user]);
+
+  useEffect(() => {
+    let active = true;
+    const params = new URLSearchParams(window.location.search);
+    const checkoutState = params.get('checkout');
+    const sessionId = params.get('session_id');
+
+    const run = async () => {
+      if (checkoutState === 'success') {
+        window.history.replaceState({}, '', window.location.pathname);
+        if (sessionId) {
+          try {
+            await verifyCheckoutSession(sessionId);
+            if (active) setStatusMessage('Payment successful! You are now enrolled.');
+          } catch {
+            // fall through to fetchData
+          }
+        }
+      } else if (checkoutState === 'cancelled') {
+        window.history.replaceState({}, '', window.location.pathname);
+        if (active) setStatusMessage('Checkout was cancelled. You can try again anytime.');
+      }
+      if (active) await fetchData();
     };
 
-    fetchData();
-  }, [courseId]);
+    void run();
+    return () => {
+      active = false;
+    };
+  }, [fetchData]);
 
   const handleEnroll = async () => {
+    if (!user) {
+      navigate('/login');
+      return;
+    }
+
     try {
       setEnrolling(true);
 
@@ -69,7 +118,7 @@ export const CourseDetailsPage = () => {
 
       await enrollCourse(courseId);
       setIsEnrolled(true);
-      alert('Successfully enrolled in the course!');
+      setStatusMessage('Successfully enrolled in the course!');
 
       try {
         const lessonsRes = await getLessonsByCourse(courseId);
@@ -79,23 +128,11 @@ export const CourseDetailsPage = () => {
       }
     } catch (error) {
       console.error('Failed to enroll:', error);
-      alert('Failed to enroll. Please try again.');
+      alert(error.response?.data?.message || 'Failed to enroll. Please try again.');
     } finally {
       setEnrolling(false);
     }
   };
-
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('checkout') === 'success') {
-      alert('Payment successful! Refreshing your enrollment.');
-      window.history.replaceState({}, '', window.location.pathname);
-      window.location.reload();
-    } else if (params.get('checkout') === 'cancelled') {
-      alert('Checkout was cancelled. You can try again anytime.');
-      window.history.replaceState({}, '', window.location.pathname);
-    }
-  }, []);
 
   if (loading) {
     return <div className="flex items-center justify-center min-h-screen">Loading course...</div>;
@@ -122,10 +159,15 @@ export const CourseDetailsPage = () => {
             </div>
 
             {/* Lessons */}
+            {statusMessage && (
+              <div className="mb-4 p-4 bg-blue-50 border border-blue-200 text-blue-800 rounded-lg text-sm">
+                {statusMessage}
+              </div>
+            )}
             <div className="mt-12">
               <h2 className="text-2xl font-bold mb-6">Lessons</h2>
               <div className="space-y-3">
-                {lessons.map((lesson, index) => (
+                {lessons.length > 0 ? lessons.map((lesson) => (
                   <Card key={lesson._id} className="hover:shadow-md transition-shadow">
                     <CardContent className="flex items-center justify-between p-4">
                       <div className="flex items-center gap-4 flex-1">
@@ -138,7 +180,7 @@ export const CourseDetailsPage = () => {
                         </div>
                         <div>
                           <h3 className="font-semibold">{lesson.title}</h3>
-                          <p className="text-sm text-gray-500">{lesson.duration} min</p>
+                          <p className="text-sm text-gray-500">{lesson.duration || 0} min</p>
                         </div>
                       </div>
                       {isEnrolled && (
@@ -151,7 +193,11 @@ export const CourseDetailsPage = () => {
                       )}
                     </CardContent>
                   </Card>
-                ))}
+                )) : (
+                  <p className="text-sm text-gray-500">
+                    {isEnrolled ? 'No lessons added to this course yet.' : 'Enroll in this course to unlock all lessons.'}
+                  </p>
+                )}
               </div>
             </div>
           </div>
@@ -165,7 +211,7 @@ export const CourseDetailsPage = () => {
                     {course.price === 0 ? 'Free' : `$${course.price}`}
                   </div>
                   <div className="text-sm text-gray-600 mb-4">
-                    {lessons.length} lessons • {lessons.reduce((sum, l) => sum + l.duration, 0)} min total
+                    {lessons.length} lessons • {lessons.reduce((sum, l) => sum + (l.duration || 0), 0)} min total
                   </div>
                 </div>
 

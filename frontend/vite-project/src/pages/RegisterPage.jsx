@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useForm } from 'react-hook-form';
@@ -12,13 +12,13 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../co
 const registerSchema = z.object({
   name: z.string().min(2, 'Name must be at least 2 characters'),
   email: z.string().email('Invalid email'),
-  password: z.string().min(6, 'Password must be at least 6 characters'),
+  password: z.string().min(10, 'Password must be at least 10 characters'),
   role: z.enum(['student', 'instructor'], { message: 'Select a valid role' }),
 });
 
 export const RegisterPage = () => {
   const navigate = useNavigate();
-  const { register: registerUser, loading, error } = useAuth();
+  const { register: registerUser, loading } = useAuth();
   const [apiError, setApiError] = useState(null);
   const { register, handleSubmit, formState: { errors } } = useForm({
     resolver: zodResolver(registerSchema),
@@ -54,11 +54,6 @@ export const RegisterPage = () => {
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-            {error && (
-              <div className="p-3 bg-red-50 border border-red-200 rounded-md text-sm text-red-700">
-                {error}
-              </div>
-            )}
             {apiError && (
               <div className="p-3 bg-red-50 border border-red-200 rounded-md text-sm text-red-700">
                 {apiError}

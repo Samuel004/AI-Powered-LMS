@@ -29,8 +29,8 @@ router.post("/tutor/:courseId", protectRoute, aiTutor);
 router.get("/content/:lessonId", protectRoute, getAiContent);
 
 // Health Check - GET /api/ai/health
-// Check if AI service is operational
-router.get("/health", checkAiHealth);
+// Check if AI service is operational (authenticated)
+router.get("/health", protectRoute, checkAiHealth);
 
 // Alias routes for frontend AI calls
 router.post("/generate-notes", protectRoute, (req, res) => {

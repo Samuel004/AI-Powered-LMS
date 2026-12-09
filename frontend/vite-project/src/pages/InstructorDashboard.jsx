@@ -1,10 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getInstructorDashboard, getInstructorStats } from '../api/endpoints';
 import { Card, CardContent } from '../components/Card';
 import { Badge } from '../components/Badge';
 import { Button } from '../components/Button';
-import { Users, BookOpen, Plus, Settings, BarChart3, Calendar } from 'lucide-react';
+import { Users, BookOpen, Plus, Settings, BarChart3, Calendar, Edit } from 'lucide-react';
 
 export const InstructorDashboard = () => {
   const navigate = useNavigate();
@@ -77,7 +77,7 @@ export const InstructorDashboard = () => {
               <div className="flex items-center justify-between">
                 <div>
                   <p className="text-sm text-gray-600">Revenue</p>
-                  <p className="text-3xl font-bold mt-1">${stats?.revenue || 0}</p>
+                  <p className="text-3xl font-bold mt-1">${stats?.totalRevenue ?? stats?.revenue ?? 0}</p>
                 </div>
                 <BarChart3 className="w-8 h-8 text-purple-600 opacity-20" />
               </div>
@@ -88,8 +88,10 @@ export const InstructorDashboard = () => {
             <CardContent className="p-4">
               <div className="flex items-center justify-between">
                 <div>
-                  <p className="text-sm text-gray-600">Avg Rating</p>
-                  <p className="text-3xl font-bold mt-1">{stats?.avgRating || '4.5'}</p>
+                  <p className="text-sm text-gray-600">Completion Rate</p>
+                  <p className="text-3xl font-bold mt-1">
+                    {stats?.completionRate ?? dashboard?.stats?.averageCompletion ?? 0}%
+                  </p>
                 </div>
                 <BarChart3 className="w-8 h-8 text-yellow-600 opacity-20" />
               </div>
@@ -121,29 +123,40 @@ export const InstructorDashboard = () => {
 
           {courses.length > 0 ? (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {courses.map((course) => (
-                <Card key={course._id} className="hover:shadow-lg transition-shadow overflow-hidden">
-                  <div className="h-32 bg-gradient-to-r from-blue-400 to-indigo-600" />
+              {courses.map((course) => {
+                const courseId = course.courseId || course._id;
+                const title = course.courseName || course.title;
+                const lessonCount = course.totalLessons ?? course.lessons?.length ?? 0;
+                const studentCount = course.studentCount ?? course.enrollments?.length ?? 0;
+                const price = course.price ?? 0;
+
+                return (
+                <Card key={courseId} className="hover:shadow-lg transition-shadow overflow-hidden">
+                  {course.thumbnail ? (
+                    <img src={course.thumbnail} alt={title} className="w-full h-32 object-cover" />
+                  ) : (
+                    <div className="h-32 bg-gradient-to-r from-blue-400 to-indigo-600" />
+                  )}
                   <CardContent className="p-4">
-                    <h3 className="font-bold text-lg mb-2">{course.title}</h3>
+                    <h3 className="font-bold text-lg mb-2">{title}</h3>
                     <p className="text-sm text-gray-600 mb-4 line-clamp-2">
-                      {course.description}
+                      {course.description || 'No description provided'}
                     </p>
 
                     <div className="flex gap-2 mb-4 text-xs">
-                      <Badge variant="secondary">{course.category}</Badge>
-                      {course.price === 0 && <Badge>Free</Badge>}
-                      {course.price > 0 && <Badge>${course.price}</Badge>}
+                      <Badge variant="secondary">{course.category || 'General'}</Badge>
+                      {price === 0 && <Badge>Free</Badge>}
+                      {price > 0 && <Badge>${price}</Badge>}
                     </div>
 
                     <div className="grid grid-cols-2 gap-2 text-sm mb-4">
                       <div className="p-2 bg-gray-100 rounded">
                         <p className="text-gray-600">Lessons</p>
-                        <p className="font-bold">{course.lessons?.length || 0}</p>
+                        <p className="font-bold">{lessonCount}</p>
                       </div>
                       <div className="p-2 bg-gray-100 rounded">
                         <p className="text-gray-600">Students</p>
-                        <p className="font-bold">{course.enrollments?.length || 0}</p>
+                        <p className="font-bold">{studentCount}</p>
                       </div>
                     </div>
 
@@ -151,7 +164,15 @@ export const InstructorDashboard = () => {
                       <Button
                         variant="outline"
                         size="sm"
-                        onClick={() => navigate(`/instructor/course/${course._id}/lessons`)}
+                        onClick={() => navigate(`/instructor/course/${courseId}/edit`)}
+                        className="w-full"
+                      >
+                        <Edit className="w-4 h-4 mr-1" /> Edit Course
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => navigate(`/instructor/course/${courseId}/lessons`)}
                         className="w-full"
                       >
                         <Settings className="w-4 h-4 mr-1" /> Manage Lessons
@@ -159,7 +180,7 @@ export const InstructorDashboard = () => {
                       <Button
                         variant="outline"
                         size="sm"
-                        onClick={() => navigate(`/instructor/course/${course._id}/students`)}
+                        onClick={() => navigate(`/instructor/course/${courseId}/students`)}
                         className="w-full"
                       >
                         <Users className="w-4 h-4 mr-1" /> View Students
@@ -167,7 +188,8 @@ export const InstructorDashboard = () => {
                     </div>
                   </CardContent>
                 </Card>
-              ))}
+                );
+              })}
             </div>
           ) : (
             <Card>

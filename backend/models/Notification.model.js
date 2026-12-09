@@ -20,6 +20,8 @@ const notificationSchema = new mongoose.Schema({
   expiresAt: Date
 });
 
+notificationSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+
 const Notification = mongoose.model("Notification", notificationSchema);
 
 export default Notification;

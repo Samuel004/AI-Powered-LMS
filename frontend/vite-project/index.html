@@ -4,11 +4,11 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>vite-project</title>
+    <title>LearnAI - AI-Powered LMS</title>
   </head>
   <body>
     <div id="root"></div>
-    <script>window.global = window;</script>
+    <script>window.global = window; window.process = window.process || { env: {}, nextTick: (fn, ...args) => Promise.resolve().then(() => fn(...args)) };</script>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>
