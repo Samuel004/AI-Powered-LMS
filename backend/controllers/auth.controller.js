@@ -1,6 +1,6 @@
 import User from "../models/User.model.js";
 import bcrypt from "bcryptjs";
-import { generateToken } from "../lib/utils.js";
+import { generateToken, getCookieOptions } from "../lib/utils.js";
 
 export const signup = async(req,res) => {
     try{
@@ -79,13 +79,7 @@ export const login = async(req,res) => {
 
 export const logout = (req,res)=>{
     try{
-        
-        res.clearCookie("jwt", {
-            httpOnly: true,
-            sameSite: "strict",
-            secure: process.env.NODE_ENV === "production"
-        });
-
+        res.clearCookie("jwt", getCookieOptions());
 
         res.status(200).json({message:"Logged out Successfully!"});
     }catch(err){
